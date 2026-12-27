@@ -1,4 +1,4 @@
--- Emails everyone taking part when a meet-up is planned or changed, a week before it and the day before it.
+-- Emails everyone taking part when a meet-up is planned, changed or cancelled, a week before it and the day before it.
 -- Needs a Resend account with your domain verified, and your Resend API key saved in Supabase Vault
 -- under the name resend_api_key. Until the key is there, this does nothing.
 -- Safe to run again, for example to update an older version or change the sender address below.
@@ -27,6 +27,16 @@ create table if not exists private.meetup_notices (
 insert into private.meetup_notices (meetup_id, told_time, told_place)
   select id, starts_at, place from public.meetups on conflict do nothing;
 
+-- Cancelled meet-ups that members knew about, waiting to be emailed.
+create table if not exists private.meetup_cancelled (
+  meetup_id uuid primary key,
+  was_at timestamptz not null,
+  place text not null,
+  title text,
+  cancelled_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+
 create or replace function private.note_meetup_change() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -40,44 +50,47 @@ drop trigger if exists note_changed_meetup on public.meetups;
 create trigger note_changed_meetup after update on public.meetups for each row
   when (old.starts_at is distinct from new.starts_at or old.place is distinct from new.place) execute function private.note_meetup_change();
 
+create or replace function private.note_meetup_cancelled() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into private.meetup_cancelled (meetup_id, was_at, place, title)
+    select old.id, n.told_time, coalesce(n.told_place, old.place), (select title from public.books where id = old.book_id)
+    from private.meetup_notices n where n.meetup_id = old.id and n.told_time > now() and old.starts_at > now()
+    on conflict do nothing;
+  return old;
+end $$;
+drop trigger if exists note_cancelled_meetup on public.meetups;
+create trigger note_cancelled_meetup before delete on public.meetups for each row execute function private.note_meetup_cancelled();
+
 create or replace function private.html(t text) returns text
 language sql immutable set search_path = '' as
 $$ select replace(replace(replace(replace(coalesce(t, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;') $$;
 
--- Sends one email about a meet-up to each member who wants them. Returns how many.
-create or replace function private.email_meetup(p_meetup uuid, p_subject text, p_heading text, p_ask text) returns int
+create or replace function private.nice_time(t timestamptz) returns text
+language sql stable set search_path = '' as
+$$ select to_char(t at time zone 'Europe/London', 'FMDay FMDD FMMonth') || ' at ' || to_char(t at time zone 'Europe/London', 'HH24:MI') $$;
+
+-- Sends one email to each member who wants them. Returns how many. The first line of details is shown in bold.
+create or replace function private.email_members(p_subject text, p_heading text, p_details text[], p_ask text) returns int
 language plpgsql security definer set search_path = '' as $$
 declare
   sender constant text := 'Read Sip Repeat <hello@bookclub.mdhconsulting.co.uk>';
   site constant text := 'https://bookclub.mdhconsulting.co.uk';
   api_key text;
-  m record;
+  lines text[] := array_remove(p_details, null);
   emails jsonb;
 begin
   select decrypted_secret into api_key from vault.decrypted_secrets where name = 'resend_api_key';
   if api_key is null then return 0; end if;
 
-  select u.place, nullif(u.note, '') as note, b.title, h.name as host,
-         to_char(u.starts_at at time zone 'Europe/London', 'FMDay FMDD FMMonth') || ' at ' || to_char(u.starts_at at time zone 'Europe/London', 'HH24:MI') as at,
-         (select string_agg(i.item || coalesce(' (' || c.name || ')', ' (still needed)'), ', ' order by i.created_at)
-            from public.bring_items i left join public.members c on c.id = i.member_id and c.takes_part where i.meetup_id = u.id) as list
-    into m from public.meetups u
-    left join public.books b on b.id = u.book_id
-    left join public.members h on h.id = u.host_id and h.takes_part
-    where u.id = p_meetup;
-  if not found then return 0; end if;
-
   select jsonb_agg(jsonb_build_object(
     'from', sender,
     'to', jsonb_build_array(a.email),
-    'subject', p_subject || coalesce(': ' || m.title, ''),
-    'text', 'Hi ' || p.name || E',\n\n' || p_heading || E'.\n\n' || m.at || E'\n' || m.place
-      || coalesce(E'\nBook: ' || m.title, '') || coalesce(E'\nHost: ' || m.host, '') || coalesce(E'\nNote: ' || m.note, '') || coalesce(E'\nBringing: ' || m.list, '')
-      || E'\n\n' || p_ask || ' ' || site || E'\n\nYou can turn these emails off in your account.',
+    'subject', p_subject,
+    'text', 'Hi ' || p.name || E',\n\n' || p_heading || E'.\n\n' || array_to_string(lines, E'\n') || E'\n\n' || p_ask || ' ' || site || E'\n\nYou can turn these emails off in your account.',
     'html', '<div style="font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#0f2430;max-width:480px;margin:auto;padding:24px;background:#edf5f9;border-radius:20px"><p>Hi ' || private.html(p.name) || ',</p>'
       || '<h1 style="font-size:24px;line-height:1.2;margin:0 0 12px">' || private.html(p_heading) || '</h1>'
-      || '<p style="margin:0 0 16px"><b>' || m.at || '</b><br>' || private.html(m.place)
-      || coalesce('<br>Book: ' || private.html(m.title), '') || coalesce('<br>Host: ' || private.html(m.host), '') || coalesce('<br>Note: ' || private.html(m.note), '') || coalesce('<br>Bringing: ' || private.html(m.list), '') || '</p>'
+      || '<p style="margin:0 0 16px"><b>' || private.html(lines[1]) || '</b>' || coalesce((select string_agg('<br>' || private.html(l), '' order by k) from unnest(lines[2:]) with ordinality as x(l, k)), '') || '</p>'
       || '<p>' || private.html(p_ask) || '</p><p><a href="' || site || '" style="display:inline-block;background:#22658a;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:99px">Open Read Sip Repeat</a></p>'
       || '<p style="font-size:13px;color:#5b717d">You can turn these emails off in your account.</p></div>'))
     into emails
@@ -89,6 +102,18 @@ begin
     timeout_milliseconds := 15000);
   return jsonb_array_length(emails);
 end $$;
+
+create or replace function private.email_meetup(p_meetup uuid, p_subject text, p_heading text, p_ask text) returns int
+language sql security definer set search_path = '' as $$
+  select private.email_members(p_subject || coalesce(': ' || b.title, ''), p_heading,
+    array[private.nice_time(u.starts_at), u.place, 'Book: ' || b.title, 'Host: ' || h.name, 'Note: ' || nullif(u.note, ''),
+      'Bringing: ' || (select string_agg(i.item || coalesce(' (' || c.name || ')', ' (still needed)'), ', ' order by i.created_at)
+        from public.bring_items i left join public.members c on c.id = i.member_id and c.takes_part where i.meetup_id = u.id)], p_ask)
+  from public.meetups u
+  left join public.books b on b.id = u.book_id
+  left join public.members h on h.id = u.host_id and h.takes_part
+  where u.id = p_meetup
+$$;
 
 create or replace function private.send_reminders() returns int
 language plpgsql security definer set search_path = '' as $$
@@ -112,7 +137,7 @@ begin
   return total;
 end $$;
 
--- Announces new and changed meet-ups once they've been left alone for five minutes, so quick corrections make one email.
+-- Announces new, changed and cancelled meet-ups after five minutes, so quick corrections make one email.
 create or replace function private.send_notices() returns int
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -132,10 +157,17 @@ begin
       then private.email_meetup(m.id, 'Book club has changed', 'Our next meet-up has changed', 'Check your reply still fits, and change it in the app if you need to.')
       else private.email_meetup(m.id, 'New book club date', 'We have a date for book club', 'Can you make it? Let everyone know in the app.') end;
   end loop;
+  for m in
+    select * from private.meetup_cancelled where sent_at is null and cancelled_at < now() - interval '5 minutes' and was_at > now() for update skip locked
+  loop
+    update private.meetup_cancelled set sent_at = now() where meetup_id = m.meetup_id;
+    total := total + private.email_members('Book club is cancelled' || coalesce(': ' || m.title, ''), 'This meet-up has been cancelled',
+      array[private.nice_time(m.was_at), m.place, 'Book: ' || m.title], 'We’ll email you when there’s a new date.');
+  end loop;
   return total;
 end $$;
 
-revoke all on function private.send_reminders(), private.send_notices(), private.email_meetup(uuid, text, text, text), private.html(text), private.note_meetup_change() from public, anon, authenticated;
+revoke all on function private.send_reminders(), private.send_notices(), private.email_meetup(uuid, text, text, text), private.email_members(text, text, text[], text), private.html(text), private.nice_time(timestamptz), private.note_meetup_change(), private.note_meetup_cancelled() from public, anon, authenticated;
 
 -- Reminders: every day at 9am GMT, which is 10am during British Summer Time. Announcements: checked every five minutes.
 select cron.schedule('book-club-reminders', '0 9 * * *', 'select private.send_reminders()');

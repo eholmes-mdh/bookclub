@@ -27,7 +27,7 @@ Supabase's built-in email only reaches people in your Supabase team, so use a fr
 2. In Resend, create an API key with sending access. Keep it private: it never goes in this repository.
 3. In Supabase, open **Authentication > Emails > SMTP Settings** and turn on custom SMTP. Sender `hello@bookclub.mdhconsulting.co.uk`, name `Read Sip Repeat`, host `smtp.resend.com`, port `465`, username `resend`, password: the API key.
 4. In Supabase, open **Vault** and add a secret named `resend_api_key` holding the same key.
-5. In **SQL Editor**, run all of `supabase/email-reminders.sql`. Members are emailed when a meet-up is planned or its date or place changes (after about five minutes, so quick corrections make one email), then at 9am GMT a week before and the day before. The script is safe to run again when it changes.
+5. In **SQL Editor**, run all of `supabase/email-reminders.sql`. Members are emailed when a meet-up is planned, cancelled, or its date or place changes (after about five minutes, so quick corrections make one email), then at 9am GMT a week before and the day before. The script is safe to run again when it changes.
 
 ## Good to know
 - `supabase/upgrade-admins.sql` is only for a database created before admins could opt out. New databases don't need it.
