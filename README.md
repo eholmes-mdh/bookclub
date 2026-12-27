@@ -34,7 +34,7 @@ Supabase's built-in email only reaches people in your Supabase team, so use a fr
 - `supabase/upgrade-settings.sql` adds the admin Settings page to a club created before it. New databases don't need it.
 - `supabase/upgrade-extras.sql` adds the date poll, notes, questions, bring list, wine and the rest to a club created before them. New databases don't need it.
 - Notes stay hidden until a member has read that far. Discussion questions open on the meet-up date. The database enforces both.
-- Reviews and scores stay hidden from other members until the day the club meets for that book (UK time). The database enforces this.
+- Reviews and scores stay hidden from other members until the day the club meets for that book (UK time). Admins can change when they open, who plans meet-ups and how long invites last in **Settings**. The database enforces all of it.
 - Meet-up photos are in a private store and open through links that expire after an hour. Uploading removes hidden data such as location.
 - Uploaded cover pictures are public to anyone who has their web address.
 - Book details and covers come from Open Library.

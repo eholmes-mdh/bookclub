@@ -14,6 +14,7 @@ let members = [], books = [], reviews = [], progress = [], meetups = [], rsvps =
 let extras = false, dates = [], votes = [], questions = [], notes = [], items = [], haveRead = [], wines = [], sips = [], waiting = {}, canMail = false;
 // Club-wide rules, changed by admins. They arrive with upgrade-settings.sql; until then the defaults apply.
 let rules = { fair_odds: true, skip_read: true }, canSet = false;
+const canPlan = () => rules.plan_meetups !== 'admins' || me.is_admin, inviteDays = () => rules.invite_days || 14;
 
 /* ---------- small helpers ---------- */
 const ERR = {
@@ -24,6 +25,7 @@ const ERR = {
   JUST_SENT: 'That was sent less than a minute ago. Give it a moment.',
   EMAIL_NOT_READY: 'Email isn’t set up yet. Copy the link instead.',
   ALREADY_CLAIMED: 'Someone else has just taken that one.',
+  ADMINS_PLAN: 'Only admins can set the date at the moment.',
   DATE_GONE: 'That date is no longer in the poll.',
   poll_dates_starts_at_key: 'That date is already in the poll.',
   INVITE_INVALID: 'That invite link has been used or has expired. Ask your club admin for a new one.',
@@ -115,7 +117,15 @@ const nextMeet = () => meetups.filter(m => new Date(m.starts_at) > Date.now() - 
 const londonDate = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
 const meetFor = b => meetups.filter(m => m.book_id === b.id).sort((a, c) => a.starts_at < c.starts_at ? -1 : 1)[0];
 // The database enforces this same rule; here it only decides what to say.
-const revealed = b => { const m = meetFor(b); return m ? londonDate(m.starts_at) <= londonDate(Date.now()) : b.status === 'read' };
+const revealed = b => {
+  const m = meetFor(b), how = rules.reviews_open || 'day'; if (how === 'now') return true; if (!m) return b.status === 'read';
+  const day = londonDate(m.starts_at), today = londonDate(Date.now()); return how === 'start' ? new Date(m.starts_at) <= Date.now() : how === 'after' ? day < today : day <= today;
+};
+// "on Friday 29 January", or the general rule when no date is set.
+const opensOn = (m, o) => {
+  const how = rules.reviews_open || 'day'; if (!m) return { start: 'when the meet-up starts', after: 'the day after you meet' }[how] || 'on the day you meet';
+  return 'on ' + fmtDay(how === 'after' ? +new Date(m.starts_at) + DAY : m.starts_at, o) + (how === 'start' ? ' at ' + fmtTime(m.starts_at) : '');
+};
 
 /* ---------- loading ---------- */
 async function load() {
@@ -154,11 +164,15 @@ function drawCase() {
 function drawSettings() {
   $('fair')?.closest('label').remove();
   if (!$('gear')) $('mode').insertAdjacentHTML('beforebegin', '<button id="gear" aria-label="Club settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.3"/><circle cx="9" cy="17" r="2.3"/></svg></button>');
-  if (!$('settings')) $('stats').insertAdjacentHTML('afterend', '<section id="settings"><div class="wrap"><h1>Settings</h1><p class="pale" style="margin-top:6px">Only admins can see this page. Changes apply to everyone.</p><div id="setbody" style="max-width:640px;margin-top:18px"></div></div></section>');
+  if (!$('settings')) $('stats').insertAdjacentHTML('afterend', '<section id="settings"><div class="wrap"><h1>Settings</h1><p class="pale" style="margin-top:6px">Only admins can see this page. Changes apply to everyone.</p><div id="setbody" style="max-width:640px;margin-top:18px;display:grid;gap:18px"></div></div></section>');
   const on = me.is_admin && canSet; $('gear').hidden = !on; $('gear').classList.toggle('on', tab === 'settings');
   if (!on) { $('setbody').innerHTML = ''; if (tab === 'settings') tab = 'shelf'; return }
   const row = (k, t, d) => `<label class="setting"><span><b>${t}</b><small class="soft">${d}</small></span><input type="checkbox" class="switch" id="set-${k}" data-rule="${k}" ${rules[k] ? 'checked' : ''}></label>`;
-  fill($('setbody'), `<div class="sheet"><h2>Next read</h2>${row('fair_odds', 'Better odds for members picked least often', 'Gives everyone a fair turn when the picker chooses a book.')}${extras ? row('skip_read', 'Skip books someone has already read', 'Leaves out any book a member has marked as already read.') : ''}</div>`);
+  const pickRow = (k, t, d, o) => `<div class="setting"><span><b id="lb-${k}">${t}</b><small class="soft">${d}</small></span><select id="set-${k}" data-rule="${k}" aria-labelledby="lb-${k}">${o.map(([v, l]) => `<option value="${v}" ${String(rules[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`, more = 'plan_meetups' in rules;
+  $('setbody').innerHTML = `<div class="sheet"><h2>Next read</h2>${row('fair_odds', 'Better odds for members picked least often', 'Gives everyone a fair turn when the picker chooses a book.')}${extras ? row('skip_read', 'Skip books someone has already read', 'Leaves out any book a member has marked as already read.') : ''}</div>${more ? `
+  <div class="sheet"><h2>Meet-ups</h2>${pickRow('plan_meetups', 'Who can plan meet-ups', 'Set, move or cancel them. Anyone can still suggest and vote on dates.', [['everyone', 'Everyone'], ['admins', 'Admins only']])}</div>
+  <div class="sheet"><h2>Reviews</h2>${pickRow('reviews_open', 'When reviews open', 'Covers reviews, scores and discussion questions.', [['day', 'On the day'], ['start', 'When it starts'], ['after', 'The day after'], ['now', 'Straight away']])}</div>
+  <div class="sheet"><h2>Invites</h2>${pickRow('invite_days', 'How long links last', 'Applies to new invites, not ones already sent.', [...new Set([3, 7, 14, 30, 60, inviteDays()])].sort((a, b) => a - b).map(n => [n, count(n, 'day')]))}</div>` : ''}`;
 }
 function draw() {
   drawSettings();
@@ -185,13 +199,13 @@ function draw() {
 }
 function drawMeet(m, c) {
   const b = m && book(m.book_id), f = $('mform');
-  $('mhead').textContent = m ? 'Change the plan' : 'Plan the next date'; $('mdate').min = localDate(new Date());
+  f.hidden = !canPlan(); $('mhead').textContent = m ? 'Change the plan' : 'Plan the next date'; $('mdate').min = localDate(new Date());
   $('mcancel').hidden = !m || !(m.created_by === me.id || me.is_admin); $('mcancel').textContent = 'Cancel meet-up'; delete $('mcancel').dataset.sure;
   if (!f.contains(document.activeElement)) {
     const d = m && new Date(m.starts_at); f.dataset.id = m?.id || '';
     $('mdate').value = d ? localDate(d) : ''; $('mtime').value = d ? d.toTimeString().slice(0, 5) : '19:30'; $('mplace').value = m?.place || ''; $('mnote').value = m?.note || '';
   }
-  if (!m) $('card').innerHTML = '<h2>No date yet</h2><p class="soft" style="margin-top:8px">Set a date and everyone can reply and add it to their calendar. Reviews open on the day you meet.</p>';
+  if (!m) $('card').innerHTML = '<h2>No date yet</h2><p class="soft" style="margin-top:8px">' + (canPlan() ? 'Set a date and everyone can reply and add it to their calendar.' : 'An admin will set the date. You can suggest some below.') + (rules.reviews_open === 'now' ? '' : ` Reviews open ${opensOn()}.`) + '</p>';
   else {
     const mine = rsvps.find(r => r.meetup_id === m.id && r.member_id === me.id)?.reply, L = { going: 'Going', maybe: 'Maybe', no: 'Can’t go' };
     const g = d => new Date(d).toISOString().replace(/[-:]|\.\d+/g, ''), end = +new Date(m.starts_at) + 2 * 36e5;
@@ -230,7 +244,7 @@ function drawStats() {
   const box = (t, note, rows) => rows ? `<div class="sheet"><h2>${t}</h2><p class="soft" style="margin:4px 0 10px">${note}</p>${rows}</div>` : '';
   const yr = y || years[0], inYear = new Set(meetups.filter(m => !y || londonDate(m.starts_at).startsWith(y)).map(m => m.id)), best = wines.filter(w => inYear.has(w.meetup_id) && wineAvg(w) != null).sort((a, b) => wineAvg(b) - wineAvg(a)).slice(0, 5);
   $('sbody').innerHTML = `${extras ? `<div class="sheet banner"><div><h2>Our ${yr} in review</h2><p class="soft">The year’s books, best score and toughest critic in one picture to share.</p></div><button class="btn" data-year="${yr}">See ${yr}</button></div>` : ''}<div class="figs"><div><b>${L.length}</b>${L.length === 1 ? 'book read' : 'books read'}</div>${pagesRead ? `<div><b>${pagesRead.toLocaleString('en-GB')}</b>pages${noLen ? `<br><small class="pale">${count(noLen, 'book has', 'books have')} no page count</small>` : ''}</div>` : ''}${S.length ? `<div><b>${f1(mean(S.map(avg)))}</b>average score</div>` : ''}<div><b>${met}</b>${met === 1 ? 'meet-up' : 'meet-ups'}</div></div>
-  <div class="two"><div class="sheet"><h2 style="margin-bottom:12px">Every book we’ve read</h2>${L.map(b => { const a = avg(b), mt = meetFor(b); return `<button class="bk" data-book="${b.id}" aria-label="${esc(b.title)}">${cover(b)}<span><b>${esc(b.title)}</b><br><small class="soft">${esc(b.author)}. Finished ${fmtDay(b.finished_on, { month: 'long', year: 'numeric' })}${!who(b.added_by) ? '' : b.added_by === me.id ? ', your pick' : ', ' + esc(who(b.added_by)) + '’s pick'}${a == null ? `. ${!revealed(b) && mt ? 'Scores open ' + fmtDay(mt.starts_at, { day: 'numeric', month: 'long' }) : 'No scores yet'}` : ''}</small></span><strong>${a == null ? '–' : f1(a)}</strong><i><b style="width:${(a || 0) * 10}%"></b></i></button>` }).join('')}</div>
+  <div class="two"><div class="sheet"><h2 style="margin-bottom:12px">Every book we’ve read</h2>${L.map(b => { const a = avg(b), mt = meetFor(b); return `<button class="bk" data-book="${b.id}" aria-label="${esc(b.title)}">${cover(b)}<span><b>${esc(b.title)}</b><br><small class="soft">${esc(b.author)}. Finished ${fmtDay(b.finished_on, { month: 'long', year: 'numeric' })}${!who(b.added_by) ? '' : b.added_by === me.id ? ', your pick' : ', ' + esc(who(b.added_by)) + '’s pick'}${a == null ? `. ${!revealed(b) && mt ? 'Scores open ' + opensOn(mt, { day: 'numeric', month: 'long' }) : 'No scores yet'}` : ''}</small></span><strong>${a == null ? '–' : f1(a)}</strong><i><b style="width:${(a || 0) * 10}%"></b></i></button>` }).join('')}</div>
   <div style="display:grid;gap:22px">${H.length ? `<div class="sheet"><h2 style="margin-bottom:14px">Highlights</h2><div class="hl">${H.map(([b, t, v]) => `<div>${cover(b, b.id)}<span><small class="soft">${t}</small><br><b>${esc(b.title)}</b><br>${v}</span></div>`).join('')}</div></div>` : ''}
   ${box('Whose picks score best', 'Average club score for the books each person recommended.', picks.map(([n, v]) => bar(n, v / 10, f1(v))).join(''))}
   ${box('Who’s the toughest critic?', 'Average score each person gives, most generous first.', given.map(([n, v]) => bar(n, v / 10, f1(v))).join(''))}
@@ -250,7 +264,7 @@ function drawPeople() {
     const st = state(i), day = d => fmtDay(d, { day: 'numeric', month: 'long' });
     return `<div class="invite"><div><b>${esc(i.label)}</b>${i.as_admin ? ' <small class="soft">admin</small>' : ''}<br><small class="soft">${st === 2 ? 'Joined ' + day(i.used_at) : st === 1 ? 'Link expired ' + day(i.expires_at) : 'Waiting. Link works until ' + day(i.expires_at)}${i.emailed_to ? `<br>Emailed to ${esc(i.emailed_to)} on ${day(i.emailed_at)}` : ''}</small></div>${st === 2 ? '' : `<div class="row">${st ? '' : `<button class="btn alt" data-copy="${esc(i.token)}">Copy link</button>${canMail ? `<button class="btn alt" data-mailinvite="${esc(i.token)}">${i.emailed_to ? 'Email again' : 'Email link'}</button>` : ''}`}<button class="btn alt stop" data-uninvite="${esc(i.token)}">${st ? 'Remove' : 'Cancel'}</button></div>`}</div>`;
   }).join('');
-  $('inv').innerHTML = me.is_admin ? `<h2>Invite someone</h2><p class="soft">Each link works once, for one person, and lasts 14 days.</p><form class="form" id="iform"><label>Who’s it for?<input id="ilabel" required maxlength="80" placeholder="Their name" autocomplete="off"></label>${canMail ? '<label>Their email (optional)<input type="email" id="imail" maxlength="254" autocomplete="off"></label><small class="soft">Add it to send them the link now. Leave it empty to copy the link and send it yourself.</small>' : ''}<label class="tick"><input type="checkbox" id="iadmin">Make them an admin</label><button class="btn">Create invite</button></form>`
+  $('inv').innerHTML = me.is_admin ? `<h2>Invite someone</h2><p class="soft">Each link works once, for one person, and lasts ${count(inviteDays(), 'day')}.</p><form class="form" id="iform"><label>Who’s it for?<input id="ilabel" required maxlength="80" placeholder="Their name" autocomplete="off"></label>${canMail ? '<label>Their email (optional)<input type="email" id="imail" maxlength="254" autocomplete="off"></label><small class="soft">Add it to send them the link now. Leave it empty to copy the link and send it yourself.</small>' : ''}<label class="tick"><input type="checkbox" id="iadmin">Make them an admin</label><button class="btn">Create invite</button></form>`
     : `<h2>Inviting people</h2><p class="soft">${esc(crew().find(m => m.is_admin)?.name || 'The club admin')} can send invite links.</p>`;
 }
 
@@ -263,7 +277,7 @@ function showBook(id, want) {
   const live = b.status === 'now', tabs = live ? { reading: 'Reading', notes: 'Notes', questions: 'Questions', reviews: 'Reviews' } : { reviews: 'Reviews', notes: 'Notes', questions: 'Questions', about: 'About' };
   part = want || (openBook === id && D.open && tabs[part] ? part : Object.keys(tabs)[0]); openBook = id;
   const mine = reviews.find(r => r.book_id === id && r.member_id === me.id), others = reviews.filter(r => r.book_id === id && r.member_id !== me.id);
-  const s = bookScores[id], n = +(s?.reviews || 0) - (mine ? 1 : 0), open = revealed(b), a = avg(b), mt = meetFor(b), day = mt && fmtDay(mt.starts_at); rate = mine?.score || 0;
+  const s = bookScores[id], n = +(s?.reviews || 0) - (mine ? 1 : 0), open = revealed(b), a = avg(b), mt = meetFor(b); rate = mine?.score || 0;
   const rm = b.added_by === me.id || me.is_admin ? `<button type="button" class="btn alt" data-del="${id}">Remove book</button>` : '';
   const f = [['Hardback', b.hardback_pages && b.hardback_pages + ' pages'], ['Paperback', b.paperback_pages && b.paperback_pages + ' pages'], ['First published', b.first_published], ['Genre', b.genre]].filter(x => x[1]);
   const about = `<div class="det"><div class="row" style="justify-content:space-between"><h3>About this book</h3><button class="x" data-edit="${id}">${f.length || b.about ? 'Edit details' : 'Add details'}</button></div>${b.about ? `<p>${esc(b.about)}</p>` : ''}${f.length ? `<dl>${f.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}${!f.length && !b.about ? '<p class="soft">No details yet. Anyone in the club can add them.</p>' : ''}${who(b.edited_by) ? `<small class="soft">Last edited by ${b.edited_by === me.id ? 'you' : esc(who(b.edited_by))}</small>` : ''}</div>`;
@@ -277,7 +291,7 @@ function showBook(id, want) {
     notes: () => notesPart(b), questions: () => questionsPart(b), about: () => about + (rm ? `<div class="row">${rm}</div>` : ''),
     reviews: () => (me.takes_part ? `<form class="form" id="rf"><h3>${mine ? 'Your review' : live ? 'Finished it? Add your review' : 'Add your review'}</h3><fieldset class="score"><legend>Score out of 10</legend>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => `<button type="button" data-s="${k}" aria-pressed="${k === rate}" class="${k === rate ? 'on' : ''}">${k}</button>`).join('')}</fieldset><label>What did you think?<textarea id="rt" rows="3" maxlength="4000">${esc(mine?.body)}</textarea></label><div class="row"><button class="btn">${mine ? 'Update review' : 'Post review'}</button></div></form>` : '')
       + (open ? (others.length ? `<div><h3 style="margin-bottom:12px">What the club said</h3>${others.map(r => `<div class="rev">${av(member(r.member_id))}<b>${esc(who(r.member_id))}</b><strong>${r.score}</strong>${r.body ? `<p>${esc(r.body)}</p>` : ''}</div>`).join('')}</div>` : '<p class="hide">No one else has reviewed this yet.</p>')
-      : `<p class="hide"><b>${mt ? `Everyone’s reviews open on ${day}.` : 'Everyone’s reviews open on the day we meet.'}</b> ${n ? count(n, me.takes_part ? 'other member has' : 'member has', me.takes_part ? 'other members have' : 'members have') + ' posted so far.' : 'No one else has posted yet.'} ${mt ? 'Scores stay hidden until then too.' : 'Set a meet-up date to choose when.'}</p>`)
+      : `<p class="hide"><b>Everyone’s reviews open ${opensOn(mt)}.</b> ${n ? count(n, me.takes_part ? 'other member has' : 'member has', me.takes_part ? 'other members have' : 'members have') + ' posted so far.' : 'No one else has posted yet.'} ${mt ? 'Scores stay hidden until then too.' : 'Set a meet-up date to choose when.'}</p>`)
   };
   show(top + (extras ? `<div class="seg" style="margin:0" role="group" aria-label="Book sections">${Object.keys(tabs).map(k => `<button type="button" data-part2="${k}" aria-pressed="${k === part}">${tabs[k]}</button>`).join('')}</div>${P[part]()}` : live ? P.reading() + P.reviews() : P.reviews() + P.about()));
   if ($('pg')) drawProgress(b);
@@ -416,8 +430,8 @@ function drawPlans(m) {
   <form class="form" id="bform" style="margin-top:14px"><label>Add to the list<input id="bitem" required maxlength="80" autocomplete="off" placeholder="A bottle of red"></label>${me.takes_part ? '<label class="tick flat"><input type="checkbox" id="bme">I’ll bring it</label>' : ''}<button class="btn">Add to list</button></form>`);
 
   const P = panel('poll', 'bring'), V = d => votes.filter(v => v.date_id === d.id), top = Math.max(0, ...dates.map(d => V(d).length));
-  fill(P, `<h2>Find a date</h2><p class="soft" style="margin:4px 0 6px">${dates.length ? 'Tick every date you can make, then choose the best one.' : 'Suggest a few dates and see which suits most people.'}</p>
-  ${dates.map(d => { const v = V(d), on = v.some(x => x.member_id === me.id); return `<div class="invite"><div><b>${fmtDay(d.starts_at)}</b><br><small class="soft">${fmtTime(d.starts_at)}. ${v.length ? `${count(v.length, 'person', 'people')} can make it${v.length === top && dates.length > 1 ? ', the most so far' : ''}` : 'No votes yet'}</small>${faces(v.map(x => x.member_id))}</div><div class="row">${me.takes_part ? `<button class="btn ${on ? '' : 'alt'}" data-vote="${d.id}" aria-pressed="${on}">${on ? 'I can make it' : 'Can you make it?'}</button>` : ''}<button class="link" data-usedate="${d.id}">Choose</button>${mineOr(d, 'created_by') ? `<button class="link" data-rm="poll_dates" data-id="${d.id}">Remove</button>` : ''}</div></div>` }).join('')}
+  fill(P, `<h2>Find a date</h2><p class="soft" style="margin:4px 0 6px">${dates.length ? canPlan() ? 'Tick every date you can make, then choose the best one.' : 'Tick every date you can make. An admin will choose the best one.' : 'Suggest a few dates and see which suits most people.'}</p>
+  ${dates.map(d => { const v = V(d), on = v.some(x => x.member_id === me.id); return `<div class="invite"><div><b>${fmtDay(d.starts_at)}</b><br><small class="soft">${fmtTime(d.starts_at)}. ${v.length ? `${count(v.length, 'person', 'people')} can make it${v.length === top && dates.length > 1 ? ', the most so far' : ''}` : 'No votes yet'}</small>${faces(v.map(x => x.member_id))}</div><div class="row">${me.takes_part ? `<button class="btn ${on ? '' : 'alt'}" data-vote="${d.id}" aria-pressed="${on}">${on ? 'I can make it' : 'Can you make it?'}</button>` : ''}${canPlan() ? `<button class="link" data-usedate="${d.id}">Choose</button>` : ''}${mineOr(d, 'created_by') ? `<button class="link" data-rm="poll_dates" data-id="${d.id}">Remove</button>` : ''}</div></div>` }).join('')}
   <form class="form" id="dform" style="margin-top:14px"><div class="pair"><label>Date<input type="date" id="ddate" required min="${localDate(new Date())}"></label><label>Time<input type="time" id="dtime" required value="19:30"></label></div><button class="btn">Suggest this date</button></form>`);
 }
 function useDate(id) {
@@ -436,7 +450,7 @@ function notesPart(b) {
 }
 function questionsPart(b) {
   const L = questions.filter(q => q.book_id === b.id), more = Math.max(0, +(waiting[b.id]?.questions || 0) - L.length), open = revealed(b), mt = meetFor(b);
-  return `<div><h3>Questions to discuss</h3><p class="soft" style="margin-top:4px">${open ? 'Ready for the night.' : `Everyone’s questions open ${mt ? 'on ' + fmtDay(mt.starts_at) : 'on the day you meet'}.`}</p>
+  return `<div><h3>Questions to discuss</h3><p class="soft" style="margin-top:4px">${open ? (rules.reviews_open === 'now' ? 'Add one whenever you think of it.' : 'Ready for the night.') : `Everyone’s questions open ${opensOn(mt)}.`}</p>
   ${L.map(q => { const w = who(q.member_id); return `<div class="rev ${w ? '' : 'plain'}">${w ? av(member(q.member_id)) : ''}<b>${esc(w || 'The club')}</b>${mineOr(q, 'member_id') ? `<button class="link" data-rm="questions" data-id="${q.id}">Delete</button>` : '<span></span>'}<p>${esc(q.body)}</p></div>` }).join('')}
   ${more ? `<p class="hide" style="margin-top:12px"><b>${count(more, L.length ? 'other question' : 'question')} waiting.</b></p>` : L.length ? '' : '<p class="hide" style="margin-top:12px">No questions yet. Add one while you think of it.</p>'}</div>
   <form class="form" id="qform"><label>Add a question<textarea id="qbody" rows="2" required maxlength="600" placeholder="Did anyone trust the narrator?"></textarea></label><button class="btn">Add question</button></form>`;
@@ -694,7 +708,7 @@ document.addEventListener('submit', e => {
 document.addEventListener('input', e => {
   const i = e.target.id;
   if (i === 'find' || i === 'sort' || i === 'view') { if (i === 'view') store.set('rsr-view', e.target.value); drawCase() }
-  if (e.target.dataset.rule) run(null, async () => { const k = e.target.dataset.rule, v = e.target.checked; try { ok(await db.from('settings').update({ [k]: v }).eq('id', true)); rules[k] = v; draw(); toast('Saved for the whole club') } catch (x) { e.target.checked = !v; throw x } });
+  if (e.target.dataset.rule) run(null, async () => { const el = e.target, k = el.dataset.rule, was = rules[k], v = el.type === 'checkbox' ? el.checked : k === 'invite_days' ? +el.value : el.value; try { ok(await db.from('settings').update({ [k]: v }).eq('id', true)); await refresh(); toast('Saved for the whole club') } catch (x) { el.type === 'checkbox' ? el.checked = was : el.value = was; throw x } });
   if (i === 'syear') drawStats();
   if (i === 'at' || i === 'aa') { preview(); if (e.target.form.id === 'af' && !picUrl) { clearTimeout(findT); findT = setTimeout(() => $('hits') && lookup(), 900) } }
   if (e.target.dataset.avatar && e.target.files[0]) run(e.target.parentNode, () => setPicture(e.target.dataset.avatar, e.target.files[0]));
