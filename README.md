@@ -23,9 +23,9 @@ The first person to join becomes the owner, who is always an admin, so sign up b
 ### 4. Email: password resets, sign-in links and meet-up reminders
 Supabase's built-in email only reaches people in your Supabase team, so use a free Resend account.
 
-1. At resend.com, add the domain `mail.mdhconsulting.co.uk`, then add the DNS records it shows you where your domain is managed. Wait until it says verified.
+1. At resend.com, add the domain `bookclub.mdhconsulting.co.uk`, then add the DNS records it shows you where your domain is managed. Wait until it says verified.
 2. In Resend, create an API key with sending access. Keep it private: it never goes in this repository.
-3. In Supabase, open **Authentication > Emails > SMTP Settings** and turn on custom SMTP. Sender `bookclub@mail.mdhconsulting.co.uk`, name `Read Sip Repeat`, host `smtp.resend.com`, port `465`, username `resend`, password: the API key.
+3. In Supabase, open **Authentication > Emails > SMTP Settings** and turn on custom SMTP. Sender `hello@bookclub.mdhconsulting.co.uk`, name `Read Sip Repeat`, host `smtp.resend.com`, port `465`, username `resend`, password: the API key.
 4. In Supabase, open **Vault** and add a secret named `resend_api_key` holding the same key.
 5. In **SQL Editor**, run all of `supabase/email-reminders.sql`. Reminders go out at 9am GMT, a week before and the day before each meet-up.
 

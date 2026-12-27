@@ -23,7 +23,7 @@ $$ select replace(replace(replace(replace(coalesce(t, ''), '&', '&amp;'), '<', '
 create or replace function private.send_reminders() returns int
 language plpgsql security definer set search_path = '' as $$
 declare
-  sender constant text := 'Read Sip Repeat <bookclub@mail.mdhconsulting.co.uk>';
+  sender constant text := 'Read Sip Repeat <hello@bookclub.mdhconsulting.co.uk>';
   site constant text := 'https://bookclub.mdhconsulting.co.uk';
   api_key text;
   m record;
