@@ -443,7 +443,7 @@ async function drawYear(F) {
   const c = document.createElement('canvas'), W = c.width = 1080, H = c.height = 1350, g = c.getContext('2d'), font = (w, s) => g.font = `${w} ${s}px -apple-system,BlinkMacSystemFont,Figtree,system-ui,sans-serif`;
   const fit = (t, max, w, s) => { do font(w, s); while (g.measureText(t).width > max && (s -= 2) > 20) };
   const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#c3dcea'); bg.addColorStop(1, '#edf5f9'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  try { const im = await createImageBitmap(await (await fetch('img/mark.png')).blob()); g.save(); g.beginPath(); g.roundRect(72, 72, 104, 104, 24); g.clip(); g.drawImage(im, 72, 72, 104, 104); g.restore() } catch {}
+  try { const im = await createImageBitmap(await (await fetch('img/mark.png?v=5')).blob()); g.save(); g.beginPath(); g.roundRect(72, 72, 104, 104, 24); g.clip(); g.drawImage(im, 72, 72, 104, 104); g.restore() } catch {}
   g.fillStyle = '#0f2430'; g.textBaseline = 'middle'; font(600, 40); g.fillText('Read Sip Repeat', 204, 124); g.textBaseline = 'alphabetic'; font(700, 128); g.fillText(`Our ${F.y}`, 66, 318);
   const figs = [[F.books.length, F.books.length === 1 ? 'book' : 'books'], ...(F.pages ? [[F.pages.toLocaleString('en-GB'), 'pages']] : []), [F.met, F.met === 1 ? 'meet-up' : 'meet-ups'], ...(F.score != null ? [[f1(F.score), 'average']] : [])], fw = (W - 144 - 18 * (figs.length - 1)) / figs.length;
   figs.forEach(([n, l], i) => { const x = 72 + i * (fw + 18); g.fillStyle = '#fff'; g.beginPath(); g.roundRect(x, 374, fw, 168, 34); g.fill(); g.fillStyle = '#0f2430'; fit(String(n), fw - 44, 700, 66); g.fillText(n, x + 26, 462); g.fillStyle = '#5b717d'; font(500, 32); g.fillText(l, x + 26, 510) });
@@ -538,7 +538,7 @@ function gate(mode, msg = '') {
     join: ['One last step', nm(user?.user_metadata?.name || '') + `<label>Invite link<input id="gi" autocomplete="off" value="${esc(token() ? HOME + '?invite=' + token() : '')}" placeholder="Paste the link you were sent"></label>`, 'Join the club', [['out', 'Sign out']]],
     setup: ['Nearly there', '<p>This app isn’t connected to its database yet. Add your Supabase address and publishable key to <b>docs/js/config.js</b>.</p>', '', []]
   }[mode];
-  g.innerHTML = `<img src="img/logo.jpg" alt="Read Sip Repeat"><h1>${V[0]}</h1><form class="sheet form" id="gf"><div class="msg" id="gm" role="status">${esc(msg)}</div>${V[1]}${V[2] ? `<button class="btn">${V[2]}</button>` : ''}</form><div class="links">${V[3].map(([m, t]) => `<button class="link" data-gate="${m}">${t}</button>`).join('')}</div>`;
+  g.innerHTML = `<img src="img/logo.jpg?v=5" alt="Read Sip Repeat"><h1>${V[0]}</h1><form class="sheet form" id="gf"><div class="msg" id="gm" role="status">${esc(msg)}</div>${V[1]}${V[2] ? `<button class="btn">${V[2]}</button>` : ''}</form><div class="links">${V[3].map(([m, t]) => `<button class="link" data-gate="${m}">${t}</button>`).join('')}</div>`;
 }
 async function submitGate() {
   const mode = $('gate').dataset.mode, v = i => $(i)?.value.trim(), say = m => $('gm').textContent = m;
