@@ -18,7 +18,7 @@ A private book club app. The site in `docs/` runs on GitHub Pages at **bookclub.
 4. When the check passes, tick **Enforce HTTPS**. DNS can take up to 24 hours.
 
 ### 3. Create your account first
-The first person to join becomes the owner, who is always an admin, so sign up before you share the address. The app then asks whether you're taking part. Admins who aren't can manage everything but don't appear in the members list, scores or stats. Then open **Members** and create an invite link for each person. You can make someone an admin on their invite, or later with **Manage**.
+The first person to join becomes the owner, who is always an admin, so sign up before you share the address. The app then asks whether you're taking part. Admins who aren't can manage everything but don't appear in the members list, scores or stats. Then open **Members** and create an invite for each person. Add their email to send the link, or copy it and send it yourself. You can make someone an admin on their invite, or later with **Manage**.
 
 ### 4. Email: password resets, sign-in links and meet-up reminders
 Supabase's built-in email only reaches people in your Supabase team, so use a free Resend account.

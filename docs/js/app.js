@@ -11,13 +11,16 @@ const DAY = 864e5, HOME = location.origin + location.pathname.replace(/[^/]*$/, 
 let user = null, me = null, tab = 'shelf', openBook = null, rate = 0, busy = false;
 let members = [], books = [], reviews = [], progress = [], meetups = [], rsvps = [], invites = [], photos = [], bookScores = {}, memberScores = {};
 // These arrive with upgrade-extras.sql. Until it has been run, the app works without them.
-let extras = false, dates = [], votes = [], questions = [], notes = [], items = [], haveRead = [], wines = [], sips = [], waiting = {};
+let extras = false, dates = [], votes = [], questions = [], notes = [], items = [], haveRead = [], wines = [], sips = [], waiting = {}, canMail = false;
 
 /* ---------- small helpers ---------- */
 const ERR = {
   NOT_YOUR_FILE: 'That picture couldn’t be saved. Try choosing it again.',
   OWNER_STAYS_ADMIN: 'The person who set up the club always stays an admin.',
   ADMINS_ONLY: 'Only admins can do that.',
+  BAD_EMAIL: 'That email address doesn’t look right. The invite is still in your list.',
+  JUST_SENT: 'That was sent less than a minute ago. Give it a moment.',
+  EMAIL_NOT_READY: 'Email isn’t set up yet. Copy the link instead.',
   ALREADY_CLAIMED: 'Someone else has just taken that one.',
   DATE_GONE: 'That date is no longer in the poll.',
   poll_dates_starts_at_key: 'That date is already in the poll.',
@@ -118,6 +121,7 @@ async function load() {
   const [m, b, r, p, mt, rs, iv, ph, bs, ms] = (await Promise.all([all('members').order('created_at'), all('books').order('created_at', { ascending: false }), all('reviews').order('created_at'), all('progress'), all('meetups'), all('rsvps'), all('invites').order('expires_at', { ascending: false }), all('photos').order('created_at'), db.rpc('book_scores'), db.rpc('member_scores')])).map(ok);
   const opt = q => q.then(r => r.error ? null : r.data, () => null);
   const X = await Promise.all([opt(all('poll_dates').order('starts_at')), opt(all('poll_votes')), opt(all('questions').order('created_at')), opt(all('notes')), opt(all('bring_items').order('created_at')), opt(all('already_read')), opt(all('wines').order('created_at')), opt(all('wine_scores')), opt(db.rpc('waiting_counts'))]);
+  canMail = !!await opt(db.rpc('can_email_invites'));
   extras = X.every(Boolean); [dates, votes, questions, notes, items, haveRead, wines, sips] = X.map(x => x || []); waiting = Object.fromEntries((X[8] || []).map(x => [x.book_id, x]));
   dates = dates.filter(d => new Date(d.starts_at) > Date.now());
   members = m; books = b; reviews = r; progress = p; meetups = mt; rsvps = rs; invites = iv; photos = ph;
@@ -231,9 +235,9 @@ function drawPeople() {
   $('invd').hidden = !me.is_admin || !sent.length;
   $('invd').innerHTML = `<h2>Invited</h2><p class="soft" style="margin:4px 0 6px">${waiting ? `${count(waiting, 'person hasn’t', 'people haven’t')} joined yet.` : 'Everyone you’ve invited has joined, or their link has expired.'}</p>` + sent.map(i => {
     const st = state(i), day = d => fmtDay(d, { day: 'numeric', month: 'long' });
-    return `<div class="invite"><div><b>${esc(i.label)}</b>${i.as_admin ? ' <small class="soft">admin</small>' : ''}<br><small class="soft">${st === 2 ? 'Joined ' + day(i.used_at) : st === 1 ? 'Link expired ' + day(i.expires_at) : 'Waiting. Link works until ' + day(i.expires_at)}</small></div>${st === 2 ? '' : `<div class="row">${st ? '' : `<button class="btn alt" data-copy="${esc(i.token)}">Copy link</button>`}<button class="btn alt stop" data-uninvite="${esc(i.token)}">${st ? 'Remove' : 'Cancel'}</button></div>`}</div>`;
+    return `<div class="invite"><div><b>${esc(i.label)}</b>${i.as_admin ? ' <small class="soft">admin</small>' : ''}<br><small class="soft">${st === 2 ? 'Joined ' + day(i.used_at) : st === 1 ? 'Link expired ' + day(i.expires_at) : 'Waiting. Link works until ' + day(i.expires_at)}${i.emailed_to ? `<br>Emailed to ${esc(i.emailed_to)} on ${day(i.emailed_at)}` : ''}</small></div>${st === 2 ? '' : `<div class="row">${st ? '' : `<button class="btn alt" data-copy="${esc(i.token)}">Copy link</button>${canMail ? `<button class="btn alt" data-mailinvite="${esc(i.token)}">${i.emailed_to ? 'Email again' : 'Email link'}</button>` : ''}`}<button class="btn alt stop" data-uninvite="${esc(i.token)}">${st ? 'Remove' : 'Cancel'}</button></div>`}</div>`;
   }).join('');
-  $('inv').innerHTML = me.is_admin ? `<h2>Invite someone</h2><p class="soft">Each link works once, for one person, and lasts 14 days.</p><form class="form" id="iform"><label>Who’s it for?<input id="ilabel" required maxlength="80" placeholder="Their name" autocomplete="off"></label><label class="tick"><input type="checkbox" id="iadmin">Make them an admin</label><button class="btn">Create invite link</button></form>`
+  $('inv').innerHTML = me.is_admin ? `<h2>Invite someone</h2><p class="soft">Each link works once, for one person, and lasts 14 days.</p><form class="form" id="iform"><label>Who’s it for?<input id="ilabel" required maxlength="80" placeholder="Their name" autocomplete="off"></label>${canMail ? '<label>Their email (optional)<input type="email" id="imail" maxlength="254" autocomplete="off"></label><small class="soft">Add it to send them the link now. Leave it empty to copy the link and send it yourself.</small>' : ''}<label class="tick"><input type="checkbox" id="iadmin">Make them an admin</label><button class="btn">Create invite</button></form>`
     : `<h2>Inviting people</h2><p class="soft">${esc(crew().find(m => m.is_admin)?.name || 'The club admin')} can send invite links.</p>`;
 }
 
@@ -498,6 +502,10 @@ function ics(m) {
   if (window.saveFile) return window.saveFile('read-sip-repeat.ics', data);
   const a = document.createElement('a'), u = URL.createObjectURL(new Blob([data], { type: 'text/calendar' })); a.href = u; a.download = 'read-sip-repeat.ics'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 6e4);
 }
+function mailInvite(i) {
+  show(`${CLOSE}<div><h2>Email ${esc(i.label)}’s invite</h2><p class="soft">They’ll get a link that’s just for them.</p></div><form class="form" id="eform" data-token="${esc(i.token)}"><label>Their email<input type="email" id="emto" required maxlength="254" autocomplete="off" value="${esc(i.emailed_to)}"></label><button class="btn">Send invite</button></form>`);
+}
+const sendInvite = async (token, to) => { ok(await db.rpc('email_invite', { p_token: token, p_email: to })); await refresh(); toast(`Invite emailed to ${to}`) };
 async function copyInvite(i) {
   try { await navigator.clipboard.writeText(inviteUrl(i)); toast(`Link copied for ${i.label}`) }
   catch { show(`${CLOSE}<h2>Copy this link</h2><label>Invite link for ${esc(i.label)}<input readonly value="${esc(inviteUrl(i))}"></label>`); D.querySelector('input').select() }
@@ -604,6 +612,7 @@ document.addEventListener('click', e => {
   else if (d.rsvp) run(t, async () => { const row = { meetup_id: d.meet, member_id: me.id, reply: d.rsvp }; ok(await db.from('rsvps').upsert(row)); rsvps = rsvps.filter(r => !(r.meetup_id === d.meet && r.member_id === me.id)).concat(row); draw() });
   else if (d.ics) ics(meetups.find(m => m.id === d.ics));
   else if (t.id === 'mcancel') { if (sure(t, 'Really cancel it?')) run(t, async () => { ok(await db.from('meetups').delete().eq('id', $('mform').dataset.id)); t.blur(); await refresh(); toast('Meet-up cancelled') }) }
+  else if (d.mailinvite) mailInvite(invites.find(i => i.token === d.mailinvite));
   else if (d.copy) copyInvite(invites.find(i => i.token === d.copy));
   else if (d.uninvite) { if (t.textContent === 'Remove' || sure(t, 'Cancel this invite?')) run(t, async () => { ok(await db.from('invites').delete().eq('token', d.uninvite)); await refresh(); toast('Invite cancelled. That link no longer works.') }) }
   else if (d.part2) { part = d.part2; showBook(openBook, part); D.querySelector(`[data-part2="${part}"]`)?.focus({ preventScroll: true }) }
@@ -647,7 +656,8 @@ document.addEventListener('submit', e => {
     if (f === 'nform') { const b = book(openBook), fm = myFormat(b), k = fm === 'kindle' ? 0 : total(b, fm); ok(await db.from('notes').insert({ book_id: b.id, place: Math.min(1, num('nplace') / (k || 100)), body: $('nbody').value.trim() })); await refresh(); showBook(b.id); toast('Note added') }
     if (f === 'qform') { ok(await db.from('questions').insert({ book_id: openBook, body: $('qbody').value.trim() })); await refresh(); showBook(openBook); toast('Question added') }
     if (f === 'wform') { ok(await db.from('wines').insert({ meetup_id: album, name: $('wname').value.trim(), kind: $('wkind').value })); await refresh(); showAlbum(album); toast('Added. Now score it.') }
-    if (f === 'iform') { const i = ok(await db.from('invites').insert({ label: $('ilabel').value.trim(), as_admin: $('iadmin').checked }).select().single()); clear('ilabel'); $('iadmin').checked = false; await refresh(); try { await navigator.clipboard.writeText(inviteUrl(i)); toast(`Invite created and link copied for ${i.label}`) } catch { toast(`Invite created. Press Copy link next to ${i.label}.`) } }
+    if (f === 'iform') { const i = ok(await db.from('invites').insert({ label: $('ilabel').value.trim(), as_admin: $('iadmin').checked }).select().single()); const to = $('imail')?.value.trim(); clear('ilabel', 'imail'); $('iadmin').checked = false; await refresh(); if (to) return await sendInvite(i.token, to); try { await navigator.clipboard.writeText(inviteUrl(i)); toast(`Invite created and link copied for ${i.label}`) } catch { toast(`Invite created. Press Copy link next to ${i.label}.`) } }
+    if (f === 'eform') { await sendInvite(e.target.dataset.token, $('emto').value.trim()); D.close() }
     if (f === 'nf') { const c = D.querySelector('[data-colour][aria-pressed=true]')?.dataset.colour || me.colour; ok(await db.from('members').update({ name: $('nn').value.trim(), colour: c }).eq('id', me.id)); await refresh(); D.close(); toast('Changes saved') }
     if (f === 'ce') {
       const to = $('newmail').value.trim(); if (to.toLowerCase() === user.email.toLowerCase()) return toast('That’s already your email address');
