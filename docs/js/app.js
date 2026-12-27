@@ -12,6 +12,8 @@ let user = null, me = null, tab = 'shelf', openBook = null, rate = 0, busy = fal
 let members = [], books = [], reviews = [], progress = [], meetups = [], rsvps = [], invites = [], photos = [], bookScores = {}, memberScores = {};
 // These arrive with upgrade-extras.sql. Until it has been run, the app works without them.
 let extras = false, dates = [], votes = [], questions = [], notes = [], items = [], haveRead = [], wines = [], sips = [], waiting = {}, canMail = false;
+// Club-wide rules, changed by admins. They arrive with upgrade-settings.sql; until then the defaults apply.
+let rules = { fair_odds: true, skip_read: true }, canSet = false;
 
 /* ---------- small helpers ---------- */
 const ERR = {
@@ -121,6 +123,7 @@ async function load() {
   const [m, b, r, p, mt, rs, iv, ph, bs, ms] = (await Promise.all([all('members').order('created_at'), all('books').order('created_at', { ascending: false }), all('reviews').order('created_at'), all('progress'), all('meetups'), all('rsvps'), all('invites').order('expires_at', { ascending: false }), all('photos').order('created_at'), db.rpc('book_scores'), db.rpc('member_scores')])).map(ok);
   const opt = q => q.then(r => r.error ? null : r.data, () => null);
   const X = await Promise.all([opt(all('poll_dates').order('starts_at')), opt(all('poll_votes')), opt(all('questions').order('created_at')), opt(all('notes')), opt(all('bring_items').order('created_at')), opt(all('already_read')), opt(all('wines').order('created_at')), opt(all('wine_scores')), opt(db.rpc('waiting_counts'))]);
+  { const r = await opt(all('settings')); canSet = !!r?.length; if (canSet) rules = r[0] }
   canMail = !!await opt(db.rpc('can_email_invites'));
   extras = X.every(Boolean); [dates, votes, questions, notes, items, haveRead, wines, sips] = X.map(x => x || []); waiting = Object.fromEntries((X[8] || []).map(x => [x.book_id, x]));
   dates = dates.filter(d => new Date(d.starts_at) > Date.now());
@@ -135,10 +138,10 @@ const refresh = async () => { await load(); if (!me) return enter(); draw() };
 /* ---------- main screens ---------- */
 const avg = b => { const s = bookScores[b.id]; return s?.average == null ? null : +s.average };
 const readBy = b => haveRead.filter(x => x.book_id === b.id && inCrew(x.member_id)).map(x => x.member_id);
-const skipping = () => extras && ($('skip')?.checked ?? true);
+const skipping = () => extras && rules.skip_read;
 const odds = () => {
   const all = by('rec'), R = all.filter(b => !skipping() || !readBy(b).length), w = {};
-  R.forEach(b => { const n = books.filter(x => x.status !== 'rec' && x.added_by === b.added_by).length, k = R.filter(x => x.added_by === b.added_by).length; w[b.id] = $('fair').checked ? 1 / (n + 1) / k : 1 });
+  R.forEach(b => { const n = books.filter(x => x.status !== 'rec' && x.added_by === b.added_by).length, k = R.filter(x => x.added_by === b.added_by).length; w[b.id] = rules.fair_odds ? 1 / (n + 1) / k : 1 });
   const T = Object.values(w).reduce((a, b) => a + b, 0); return all.map(b => ({ b, p: (w[b.id] || 0) / (T || 1) }));
 };
 const newest = (a, b) => (b.finished_on || '').localeCompare(a.finished_on || '') || (b.created_at || '').localeCompare(a.created_at || '');
@@ -148,7 +151,17 @@ function drawCase() {
   L.sort(o === 'score' ? (a, b) => (avg(b) ?? -1) - (avg(a) ?? -1) : o === 'title' ? (a, b) => a.title.localeCompare(b.title) : newest);
   $('case').innerHTML = L.map((b, i) => $('view').value === 'all' || i % 4 === 0 ? face(b) : spine(b, avg(b) == null ? '' : f1(avg(b)))).join('') || (R.length ? '<p class="none">No books match. Try another title or author.</p>' : '<div class="empty"><p>This is where finished books will stand. Add some the club has already read.</p><button class="btn" data-add="read">Add a book</button></div>');
 }
+function drawSettings() {
+  $('fair')?.closest('label').remove();
+  if (!$('gear')) $('mode').insertAdjacentHTML('beforebegin', '<button id="gear" aria-label="Club settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.3"/><circle cx="9" cy="17" r="2.3"/></svg></button>');
+  if (!$('settings')) $('stats').insertAdjacentHTML('afterend', '<section id="settings"><div class="wrap"><h1>Settings</h1><p class="pale" style="margin-top:6px">Only admins can see this page. Changes apply to everyone.</p><div id="setbody" style="max-width:640px;margin-top:18px"></div></div></section>');
+  const on = me.is_admin && canSet; $('gear').hidden = !on; $('gear').classList.toggle('on', tab === 'settings');
+  if (!on) { $('setbody').innerHTML = ''; if (tab === 'settings') tab = 'shelf'; return }
+  const row = (k, t, d) => `<label class="setting"><span><b>${t}</b><small class="soft">${d}</small></span><input type="checkbox" class="switch" id="set-${k}" data-rule="${k}" ${rules[k] ? 'checked' : ''}></label>`;
+  fill($('setbody'), `<div class="sheet"><h2>Next read</h2>${row('fair_odds', 'Better odds for members picked least often', 'Gives everyone a fair turn when the picker chooses a book.')}${extras ? row('skip_read', 'Skip books someone has already read', 'Leaves out any book a member has marked as already read.') : ''}</div>`);
+}
 function draw() {
+  drawSettings();
   $('gate').hidden = $('wait').hidden = true; $('app').hidden = false;
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === tab));
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
@@ -161,9 +174,8 @@ function draw() {
   $('stat').textContent = top ? `${count(by('read').length, 'book')}. Our favourite so far is ${top.title}, on ${f1(avg(top))} out of 10.` : by('read').length ? count(by('read').length, 'book') + ' so far.' : '';
   drawCase();
 
-  if (extras && !$('skip')) $('fair').closest('label').insertAdjacentHTML('afterend', '<label class="tick"><input type="checkbox" id="skip" checked>Skip books someone has already read</label>');
   const O = odds(), can = O.filter(o => o.p > 0);
-  $('recn').textContent = O.length ? `${count(O.length, 'recommendation is', 'recommendations are')} on the shelf. ${can.length ? 'Spin for one, or add yours first.' : 'Someone has already read every one, so add another or turn off the switch below.'}` : 'Everyone can add books here, then spin to pick one.';
+  $('recn').textContent = O.length ? `${count(O.length, 'recommendation is', 'recommendations are')} on the shelf. ${can.length ? 'Spin for one, or add yours first.' : 'Someone has already read every one, so add another.'}` : 'Everyone can add books here, then spin to pick one.';
   $('spin').disabled = !can.length;
   $('recase').innerHTML = can.map(o => spine(o.b)).join('') || '<div class="empty"><p>' + (O.length ? 'Someone has already read these.' : 'The shelf is empty. Recommend the first book.') + '</p><button class="btn" data-add="rec">Recommend a book</button></div>';
   $('recs').innerHTML = O.map(({ b, p }) => `<div>${cover(b, b.id)}<span><b>${esc(b.title)}</b><br><span class="pale">${[pickedBy(b), esc(b.why)].filter(Boolean).join(': ')}${readBy(b).length ? `<br>Already read by ${readBy(b).map(i => i === me.id ? 'you' : esc(who(i))).join(', ')}` : ''}</span></span><b>${p ? Math.round(p * 100) + '%' : 'Skipped'}</b></div>`).join('') + (O.length ? '<p class="pale" style="padding-top:12px"><small>The percentage is each book’s chance of being picked.</small></p>' : '');
@@ -592,7 +604,8 @@ const sure = (t, label) => { if (t.dataset.sure) return true; t.dataset.sure = 1
 document.addEventListener('click', e => {
   if (e.target === D) return D.close();
   const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
-  if (t.id === 'mode') { const m = isDark() ? 'light' : 'dark'; root.dataset.theme = m; store.set('rsr-theme', m); paintMode() }
+  if (t.id === 'gear') { tab = 'settings'; draw(); scrollTo(0, 0) }
+  else if (t.id === 'mode') { const m = isDark() ? 'light' : 'dark'; root.dataset.theme = m; store.set('rsr-theme', m); paintMode() }
   else if (d.gate === 'out' || t.id === 'out') run(t, async () => { ok(await db.auth.signOut({ scope: 'local' })); user = me = null; tab = 'shelf'; gate('signin') })
   else if (d.gate) gate(d.gate);
   else if (d.tab) { tab = d.tab; draw(); scrollTo(0, 0) }
@@ -670,7 +683,7 @@ document.addEventListener('submit', e => {
 document.addEventListener('input', e => {
   const i = e.target.id;
   if (i === 'find' || i === 'sort' || i === 'view') { if (i === 'view') store.set('rsr-view', e.target.value); drawCase() }
-  if (i === 'fair' || i === 'skip') draw();
+  if (e.target.dataset.rule) run(null, async () => { const k = e.target.dataset.rule, v = e.target.checked; try { ok(await db.from('settings').update({ [k]: v }).eq('id', true)); rules[k] = v; draw(); toast('Saved for the whole club') } catch (x) { e.target.checked = !v; throw x } });
   if (i === 'syear') drawStats();
   if (i === 'at' || i === 'aa') { preview(); if (e.target.form.id === 'af' && !picUrl) { clearTimeout(findT); findT = setTimeout(() => $('hits') && lookup(), 900) } }
   if (e.target.dataset.avatar && e.target.files[0]) run(e.target.parentNode, () => setPicture(e.target.dataset.avatar, e.target.files[0]));

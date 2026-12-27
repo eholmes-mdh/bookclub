@@ -31,6 +31,7 @@ Supabase's built-in email only reaches people in your Supabase team, so use a fr
 
 ## Good to know
 - `supabase/upgrade-admins.sql` is only for a database created before admins could opt out. New databases don't need it.
+- `supabase/upgrade-settings.sql` adds the admin Settings page to a club created before it. New databases don't need it.
 - `supabase/upgrade-extras.sql` adds the date poll, notes, questions, bring list, wine and the rest to a club created before them. New databases don't need it.
 - Notes stay hidden until a member has read that far. Discussion questions open on the meet-up date. The database enforces both.
 - Reviews and scores stay hidden from other members until the day the club meets for that book (UK time). The database enforces this.

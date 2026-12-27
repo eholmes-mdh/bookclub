@@ -7,14 +7,14 @@
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#d3e6f0">
-<link rel="manifest" href="manifest.webmanifest?v=11"><link rel="icon" href="img/icon-192.png?v=11"><link rel="apple-touch-icon" href="img/icon-180.png?v=11">
-<script src="js/theme.js?v=11"></script>
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="manifest" href="manifest.webmanifest?v=12"><link rel="icon" href="img/icon-192.png?v=12"><link rel="apple-touch-icon" href="img/icon-180.png?v=12">
+<script src="js/theme.js?v=12"></script>
+<link rel="stylesheet" href="css/style.css?v=12">
 </head><body>
 <div id="wait" class="load">Opening the bookshelf…</div>
 <div id="gate" hidden></div>
 <div id="app" hidden>
-<header class="wrap"><img src="img/mark.png?v=11" alt=""><b>Read Sip Repeat</b>
+<header class="wrap"><img src="img/mark.png?v=12" alt=""><b>Read Sip Repeat</b>
 <nav aria-label="Main">
 <button data-tab="shelf"><svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V5h4v16M9 21V8h4v13M14 8l4-1 3 13"/></svg>Bookshelf</button>
 <button data-tab="next"><svg viewBox="0 0 24 24"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>Next read</button>
@@ -26,7 +26,7 @@
 <section id="shelf"><div class="wrap"><div class="now" id="now"></div></div>
 <div class="wrap"><div class="tools"><h2>Books we’ve read</h2><input id="find" type="search" placeholder="Search title or author" aria-label="Search title or author"><select id="sort" aria-label="Sort books"><option value="new">Newest first</option><option value="score">Highest score</option><option value="title">Title A to Z</option></select><select id="view" aria-label="How books are shown"><option value="mix">Shelf view</option><option value="all">All covers</option></select><button class="btn" data-add="read">Add a book</button></div>
 <p class="pale" style="margin:0 0 16px" id="stat"></p><div class="case" id="case"></div></div></section>
-<section id="next"><div class="wrap pick"><h1>What shall we read next?</h1><p class="pale" id="recn"></p><div class="row"><button class="btn" id="spin">Pick our next read</button><button class="btn alt" data-add="rec">Recommend a book</button></div><label class="tick"><input type="checkbox" id="fair" checked>Better odds for members picked least often</label></div>
+<section id="next"><div class="wrap pick"><h1>What shall we read next?</h1><p class="pale" id="recn"></p><div class="row"><button class="btn" id="spin">Pick our next read</button><button class="btn alt" data-add="rec">Recommend a book</button></div></div>
 <div class="wrap"><div class="case" id="recase"></div><div class="recs" id="recs"></div></div></section>
 <section id="meet"><div class="wrap"><h1>Next meet-up</h1><div class="two"><div class="sheet" id="card"></div>
 <form class="sheet form" id="mform"><h2 id="mhead"></h2><div class="pair"><label>Date<input type="date" id="mdate" required></label><label>Time<input type="time" id="mtime" required></label></div><label>Where<input id="mplace" required maxlength="200"></label><label>Bring or prepare<textarea id="mnote" rows="2" maxlength="1000"></textarea></label><div class="row"><button class="btn">Save meet-up</button><button type="button" class="btn alt" id="mcancel">Cancel meet-up</button></div></form></div><div class="past" id="past"></div></div></section>
@@ -34,5 +34,5 @@
 <section id="stats"><div class="wrap"><div class="row" style="padding-top:24px;justify-content:space-between"><h1>Our reading so far</h1><select id="syear" aria-label="Year"></select></div><div id="sbody"></div></div></section>
 </main></div>
 <dialog id="dlg"></dialog><div id="toast" popover="manual" role="status"></div>
-<script src="js/config.js?v=11"></script><script src="js/supabase.js?v=11"></script><script src="js/app.js?v=11"></script>
+<script src="js/config.js?v=12"></script><script src="js/supabase.js?v=12"></script><script src="js/app.js?v=12"></script>
 </body></html>
