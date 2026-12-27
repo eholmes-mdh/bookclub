@@ -42,23 +42,29 @@ const av = m => `<span class="av" style="background:${esc(m?.colour || '#566769'
 const num = i => { const v = parseInt($(i).value, 10); return Number.isFinite(v) ? v : null }, txt = i => $(i).value.trim() || null;
 
 /* ---------- covers and spines ---------- */
-const PAL = [['#d9482f', '#ffe9c9', '#7d1f1b'], ['#23395d', '#f5d99b', '#5f86b3'], ['#f0b93b', '#3a2412', '#d9762b'], ['#5a2a55', '#f8d5dc', '#b0567f'], ['#e9dfc8', '#25424a', '#c65a3a'], ['#2f6f62', '#f3efd2', '#174840'], ['#f2a7a0', '#4a1b2c', '#d55c63'], ['#141f33', '#e8edf5', '#c7434f'], ['#8ec1cf', '#16323f', '#f5efdc']];
+// Each colour set is background, lettering, accent. Books take turns, so neighbours on the shelf differ.
+const PAL = [['#1f4e6b', '#f2f8fb', '#7fb4d1'], ['#e9a066', '#33190a', '#fbe0c4'], ['#a9cfe2', '#10303f', '#f4fafc'], ['#8a1f3c', '#fdeff2', '#d9738d'], ['#6d6a9c', '#f7f6fd', '#c3c0e6'], ['#dbe7ed', '#15303f', '#6fa5c2'], ['#14263a', '#eaf2f8', '#e9a066'], ['#557a72', '#f4faf7', '#b5d3c8'], ['#f3c9c0', '#4a1a22', '#c9506a']];
 const ART = [
-  (a, b) => `<circle cx="60" cy="112" r="34" fill="${b}"/><path d="M0 128q30-14 60 0t60 0v52H0z" fill="${a}" opacity=".85"/>`,
-  (a, b) => `<path d="M22 150V96a38 38 0 0 1 76 0v54z" fill="${b}"/><path d="M36 150V98a24 24 0 0 1 48 0v52z" fill="${a}"/><path d="M50 150v-50a10 10 0 0 1 20 0v50z" fill="${b}"/>`,
-  (a, b) => `<path d="M0 150 38 88l24 34 20-26 38 54v30H0z" fill="${b}"/><circle cx="92" cy="80" r="10" fill="${a}"/>`,
-  (a, b) => [70, 86, 102, 118, 134].map((y, i) => `<rect x="${12 + i * 8}" y="${y}" width="${96 - i * 8}" height="9" rx="4" fill="${i % 2 ? a : b}"/>`).join(''),
-  (a, b) => `<path d="M60 152V84" stroke="${a}" stroke-width="3"/>` + [92, 108, 124].map(y => `<path d="M60 ${y + 14}q-30 0-34-24 30 0 34 24q30 0 34-24-30 0-34 24" fill="${b}"/>`).join(''),
-  (a, b) => `<rect x="24" y="82" width="72" height="70" fill="${b}"/><path d="M16 84 60 56l44 28z" fill="${a}"/><rect x="52" y="118" width="16" height="34" fill="${a}"/><rect x="34" y="96" width="12" height="12" fill="${a}"/><rect x="74" y="96" width="12" height="12" fill="${a}"/>`];
+  a => `<circle cx="88" cy="112" r="54" fill="${a}"/>`,
+  a => `<circle cx="44" cy="112" r="32" fill="${a}"/><circle cx="76" cy="112" r="32" fill="${a}" opacity=".55"/>`,
+  a => `<path d="M0 180V118q30-26 60 0t60 0v62z" fill="${a}"/><path d="M0 180v-34q30-26 60 0t60 0v34z" fill="${a}" opacity=".5"/>`,
+  a => `<g fill="none" stroke="${a}" stroke-width="7"><circle cx="0" cy="180" r="38"/><circle cx="0" cy="180" r="60"/><circle cx="0" cy="180" r="82"/></g>`,
+  a => `<path d="M0 180 120 74v106z" fill="${a}"/>`,
+  a => [0, 1, 2, 3].map(y => [0, 1, 2, 3].map(x => `<circle cx="${21 + x * 26}" cy="${80 + y * 22}" r="${3 + (x + y) * 1.1}" fill="${a}"/>`).join('')).join('')];
 const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-const look = t => { const h = hash(t); return { p: PAL[h % 9], m: ART[(h >>> 5) % 6], w: 42 + (h >>> 3) % 4 * 5, h: 164 + (h >>> 7) % 5 * 8 } };
+const look = b => { const h = hash(b.title); return { p: PAL[(b.tone ?? books.length) % 9], m: ART[(h >>> 5) % 6], w: 44 + (h >>> 3) % 4 * 4, h: 168 + (h >>> 7) % 4 * 8 } };
 const cover = (b, id) => {
-  const l = look(b.title), [bg, ink, ac] = l.p, tag = id ? 'button' : 'div';
+  const l = look(b), [bg, ink, ac] = l.p, tag = id ? 'button' : 'div';
   // The drawn cover sits underneath, so it still shows if a photo fails to load.
-  return `<${tag} class="cover ${b.title.length > 19 ? 'long' : ''}" ${id ? `data-book="${id}" aria-label="${esc(b.title)} by ${esc(b.author)}"` : ''} style="background:${bg};color:${ink}"><svg viewBox="0 0 120 180" preserveAspectRatio="none" aria-hidden="true">${l.m(ink, ac)}</svg><i>${esc(b.title)}</i><u>${esc(b.author)}</u>${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : ''}</${tag}>`;
+  return `<${tag} class="cover ${b.title.length > 19 ? 'long' : ''}" ${id ? `data-book="${id}" aria-label="${esc(b.title)} by ${esc(b.author)}"` : ''} style="background:${bg};color:${ink}"><svg viewBox="0 0 120 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${l.m(ac)}</svg><i>${esc(b.title)}</i><u>${esc(b.author)}</u>${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy">` : ''}</${tag}>`;
 };
 document.addEventListener('error', e => { if (e.target.matches?.('.cover img,.hits img')) e.target.remove() }, true);
-const spine = (b, n = '') => { const l = look(b.title); return `<div class="slot"><button class="spine ${b.title.length > 17 ? 'l' : ''}" data-book="${b.id}" aria-label="${esc(b.title)} by ${esc(b.author)}" style="width:${l.w}px;height:${l.h}px;background-color:${l.p[0]};color:${l.p[1]}"><span>${esc(b.title)}</span><em>${n}</em></button></div>` };
+// Sizes each title so all of it fits on the spine: one line if it can, otherwise two.
+const spine = (b, n = '') => {
+  const l = look(b), room = l.h - 26 - (n ? 30 : 0), size = c => room / (c * .56), one = size(b.title.length), long = Math.max(...b.title.split(' ').map(w => w.length)), two = one < 13;
+  const fs = Math.max(9, two ? Math.min(14, size(Math.max(long, b.title.length * .62))) : Math.min(16, one)), w = two ? Math.max(54, l.w) : l.w;
+  return `<div class="slot"><button class="spine" data-book="${b.id}" aria-label="${esc(b.title)} by ${esc(b.author)}" style="width:${w}px;height:${l.h}px;background-color:${l.p[0]};color:${l.p[1]}"><span style="font-size:${fs.toFixed(1)}px;height:${room}px">${esc(b.title)}</span>${n ? `<em>${n}</em>` : ''}</button></div>`;
+};
 const face = b => `<div class="slot">${cover(b, b.id)}</div>`;
 
 /* ---------- reading progress ---------- */
@@ -96,6 +102,7 @@ async function load() {
   const all = t => db.from(t).select('*');
   const [m, b, r, p, mt, rs, iv, ph, bs, ms] = (await Promise.all([all('members').order('created_at'), all('books').order('created_at', { ascending: false }), all('reviews').order('created_at'), all('progress'), all('meetups'), all('rsvps'), all('invites').is('used_at', null).order('expires_at'), all('photos').order('created_at'), db.rpc('book_scores'), db.rpc('member_scores')])).map(ok);
   members = m; books = b; reviews = r; progress = p; meetups = mt; rsvps = rs; invites = iv; photos = ph;
+  [...books].reverse().forEach((x, i) => x.tone = i);
   bookScores = Object.fromEntries(bs.map(x => [x.book_id, x])); memberScores = Object.fromEntries(ms.map(x => [x.member_id, x]));
   me = members.find(x => x.id === user.id) || null;
 }
@@ -234,7 +241,7 @@ function bookForm(b) {
   show(`${CLOSE}<h2>${!isNew ? 'Edit details' : addTo === 'rec' ? 'Recommend a book' : 'Add a book we’ve read'}</h2>${isNew ? '' : '<p class="soft">Anyone in the club can edit these.</p>'}
   <form class="form" id="${isNew ? 'af' : 'ef'}"><div class="top"><div id="pv"></div><div style="gap:14px">${field('at', 'Book name', b.title, 'required maxlength="200"')}${field('aa', 'Author', b.author, 'required maxlength="200"')}</div></div>
   <div class="row"><button type="button" class="btn alt" id="lookup">Find cover and details</button></div><div id="hits" class="hits" aria-live="polite"></div>
-  <label>Or use your own cover photo<input type="file" id="ai" accept="image/*"></label>
+  <div class="own"><b>Or use your own cover photo</b><label class="btn alt" id="addcv">Choose photo<input type="file" id="ai" accept="image/*" aria-label="Choose your own cover photo"></label></div>
   ${isNew && addTo === 'rec' ? '<label>Why should we read it?<textarea id="aw" rows="2" maxlength="500"></textarea></label>' : ''}
   <div class="pair">${field('ah', 'Hardback pages', b.hardback_pages, pages)}${field('ap', 'Paperback pages', b.paperback_pages, pages)}</div>
   <small class="soft">Kindle readers don’t need a page count. They enter the percentage on their Kindle.</small>
