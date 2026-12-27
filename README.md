@@ -20,11 +20,19 @@ A private book club app. The site in `docs/` runs on GitHub Pages at **bookclub.
 ### 3. Create your account first
 The first person to join becomes the owner, who is always an admin, so sign up before you share the address. The app then asks whether you're taking part. Admins who aren't can manage everything but don't appear in the members list, scores or stats. Then open **Members** and create an invite link for each person. You can make someone an admin on their invite, or later with **Manage**.
 
-### 4. Email (needed for password resets and email sign-in links)
-Supabase's built-in email only reaches people in your Supabase team. To email members, add a sending service under **Authentication > Emails > SMTP Settings**, then turn **Confirm email** back on.
+### 4. Email: password resets, sign-in links and meet-up reminders
+Supabase's built-in email only reaches people in your Supabase team, so use a free Resend account.
+
+1. At resend.com, add the domain `mail.mdhconsulting.co.uk`, then add the DNS records it shows you where your domain is managed. Wait until it says verified.
+2. In Resend, create an API key with sending access. Keep it private: it never goes in this repository.
+3. In Supabase, open **Authentication > Emails > SMTP Settings** and turn on custom SMTP. Sender `bookclub@mail.mdhconsulting.co.uk`, name `Read Sip Repeat`, host `smtp.resend.com`, port `465`, username `resend`, password: the API key.
+4. In Supabase, open **Vault** and add a secret named `resend_api_key` holding the same key.
+5. In **SQL Editor**, run all of `supabase/email-reminders.sql`. Reminders go out at 9am GMT, a week before and the day before each meet-up.
 
 ## Good to know
 - `supabase/upgrade-admins.sql` is only for a database created before admins could opt out. New databases don't need it.
+- `supabase/upgrade-extras.sql` adds the date poll, notes, questions, bring list, wine and the rest to a club created before them. New databases don't need it.
+- Notes stay hidden until a member has read that far. Discussion questions open on the meet-up date. The database enforces both.
 - Reviews and scores stay hidden from other members until the day the club meets for that book (UK time). The database enforces this.
 - Meet-up photos are in a private store and open through links that expire after an hour. Uploading removes hidden data such as location.
 - Uploaded cover pictures are public to anyone who has their web address.
