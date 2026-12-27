@@ -1,0 +1,275 @@
+-- Read Sip Repeat: database, privacy rules and storage.
+-- Run once in Supabase: SQL Editor > New query > paste everything > Run.
+-- It is one transaction, so if anything fails nothing is changed.
+begin;
+
+create schema if not exists private;
+grant usage on schema private to authenticated;
+
+-- Tables -------------------------------------------------------------------
+
+create table public.members (
+  id uuid primary key references auth.users(id) on delete cascade,
+  name text not null check (char_length(trim(name)) between 1 and 40),
+  colour text not null default '#8a1f3c' check (colour ~ '^#[0-9a-f]{6}$'),
+  is_admin boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table public.books (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(trim(title)) between 1 and 200),
+  author text not null check (char_length(trim(author)) between 1 and 200),
+  status text not null default 'rec' check (status in ('rec','now','read')),
+  cover_url text check (cover_url ~ '^https://' and char_length(cover_url) < 600),
+  hardback_pages int check (hardback_pages between 1 and 9999),
+  paperback_pages int check (paperback_pages between 1 and 9999),
+  first_published int check (first_published between -3000 and 2200),
+  genre text check (char_length(genre) <= 80),
+  about text check (char_length(about) <= 2000),
+  why text check (char_length(why) <= 500),
+  added_by uuid default auth.uid() references public.members(id) on delete set null,
+  edited_by uuid references public.members(id) on delete set null,
+  created_at timestamptz not null default now(),
+  finished_on date
+);
+create unique index one_current_book on public.books (status) where status = 'now';
+create unique index one_copy_of_each_book on public.books (lower(trim(title)), lower(trim(author)));
+
+create table public.reviews (
+  book_id uuid not null references public.books(id) on delete cascade,
+  member_id uuid not null default auth.uid() references public.members(id) on delete cascade,
+  score int not null check (score between 1 and 10),
+  body text not null default '' check (char_length(body) <= 4000),
+  created_at timestamptz not null default now(),
+  primary key (book_id, member_id)
+);
+
+-- page is a page number, or a percentage when format is kindle.
+-- carried keeps someone's place (0 to 1) when they switch to an edition with no page count yet.
+create table public.progress (
+  book_id uuid not null references public.books(id) on delete cascade,
+  member_id uuid not null default auth.uid() references public.members(id) on delete cascade,
+  format text not null check (format in ('hardback','paperback','kindle')),
+  page int check (page between 0 and 9999),
+  carried real not null default 0 check (carried between 0 and 1),
+  updated_at timestamptz not null default now(),
+  primary key (book_id, member_id),
+  check (format <> 'kindle' or page <= 100)
+);
+
+create table public.meetups (
+  id uuid primary key default gen_random_uuid(),
+  starts_at timestamptz not null,
+  place text not null check (char_length(trim(place)) between 1 and 200),
+  note text not null default '' check (char_length(note) <= 1000),
+  book_id uuid references public.books(id) on delete set null,
+  created_by uuid default auth.uid() references public.members(id) on delete set null
+);
+
+create table public.rsvps (
+  meetup_id uuid not null references public.meetups(id) on delete cascade,
+  member_id uuid not null default auth.uid() references public.members(id) on delete cascade,
+  reply text not null check (reply in ('going','maybe','no')),
+  primary key (meetup_id, member_id)
+);
+
+create table public.invites (
+  token text primary key default replace(gen_random_uuid()::text, '-', ''),
+  label text not null check (char_length(trim(label)) between 1 and 80),
+  created_by uuid default auth.uid() references public.members(id) on delete set null,
+  expires_at timestamptz not null default now() + interval '14 days',
+  used_at timestamptz
+);
+
+-- Pictures from each meet-up. The files live in the private photos bucket at path || '.jpg' and path || '_t.jpg'.
+create table public.photos (
+  id uuid primary key default gen_random_uuid(),
+  meetup_id uuid not null references public.meetups(id) on delete cascade,
+  member_id uuid default auth.uid() references public.members(id) on delete set null,
+  path text not null unique check (path ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}$'),
+  created_at timestamptz not null default now()
+);
+create index photos_by_meetup on public.photos (meetup_id);
+
+-- Helpers ------------------------------------------------------------------
+
+create function private.is_member() returns boolean
+language sql stable security definer set search_path = '' as
+$$ select exists (select 1 from public.members where id = auth.uid()) $$;
+
+create function private.is_admin() returns boolean
+language sql stable security definer set search_path = '' as
+$$ select exists (select 1 from public.members where id = auth.uid() and is_admin) $$;
+
+-- Reviews and scores open to everyone from the start of the day the club meets for that book (UK time).
+-- Finished books that never had a meet-up, such as ones read before the app, are open straight away.
+create function private.revealed(b uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.meetups where book_id = b
+           and (starts_at at time zone 'Europe/London')::date <= (now() at time zone 'Europe/London')::date)
+      or (exists (select 1 from public.books where id = b and status = 'read')
+          and not exists (select 1 from public.meetups where book_id = b))
+$$;
+
+revoke all on all functions in schema private from public;
+grant execute on all functions in schema private to authenticated;
+
+create function private.stamp_book() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if new.status is distinct from old.status then
+    new.finished_on := case when new.status = 'read' then coalesce(new.finished_on, current_date) end;
+    if new.status = 'rec' then
+      update public.meetups set book_id = null where book_id = new.id and starts_at > now();
+    end if;
+  end if;
+  if (new.title, new.author, new.cover_url, new.hardback_pages, new.paperback_pages, new.first_published, new.genre, new.about)
+     is distinct from
+     (old.title, old.author, old.cover_url, old.hardback_pages, old.paperback_pages, old.first_published, old.genre, old.about) then
+    new.edited_by := auth.uid();
+  end if;
+  return new;
+end $$;
+create trigger stamp_book before update on public.books for each row execute function private.stamp_book();
+
+create function private.stamp_new_book() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.finished_on := case when new.status = 'read' then coalesce(new.finished_on, current_date) end;
+  return new;
+end $$;
+create trigger stamp_new_book before insert on public.books for each row execute function private.stamp_new_book();
+
+-- Joining: the first person in becomes the admin. Everyone after that needs an invite link.
+create function public.join_club(p_name text, p_token text default null) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  palette text[] := array['#8a1f3c','#7a4b8c','#2d6a9f','#a35a1c','#3e7354','#b0455f','#4a5a9c','#7d6a1f'];
+  n int;
+begin
+  if auth.uid() is null then raise exception 'NOT_SIGNED_IN'; end if;
+  if exists (select 1 from public.members where id = auth.uid()) then return true; end if;
+  perform pg_advisory_xact_lock(724501);
+  select count(*) into n from public.members;
+  if n > 0 then
+    update public.invites set used_at = now()
+      where token = p_token and used_at is null and expires_at > now();
+    if not found then raise exception 'INVITE_INVALID'; end if;
+  end if;
+  insert into public.members (id, name, colour, is_admin)
+    values (auth.uid(), trim(p_name), palette[1 + n % 8], n = 0);
+  return true;
+end $$;
+
+-- Picking the next read: finishes the current book and starts the new one together.
+create function public.choose_book(p_book uuid) returns void
+language plpgsql security invoker set search_path = '' as $$
+begin
+  update public.books set status = 'read' where status = 'now' and id <> p_book;
+  update public.books set status = 'now' where id = p_book;
+  if not found then raise exception 'BOOK_NOT_FOUND'; end if;
+  update public.meetups set book_id = p_book where book_id is null and starts_at > now();
+end $$;
+
+-- How many reviews are in, plus the average once the reviews are open.
+create function public.book_scores() returns table (book_id uuid, reviews bigint, open boolean, average numeric)
+language sql stable security definer set search_path = '' as $$
+  select r.book_id, count(*), private.revealed(r.book_id),
+         case when private.revealed(r.book_id) then avg(r.score) end
+  from public.reviews r where private.is_member() group by r.book_id
+$$;
+
+-- Each member's average only counts reviews that are open, so it gives nothing away.
+create function public.member_scores() returns table (member_id uuid, reviews bigint, average numeric)
+language sql stable security definer set search_path = '' as $$
+  select r.member_id, count(*), avg(r.score) filter (where private.revealed(r.book_id))
+  from public.reviews r where private.is_member() group by r.member_id
+$$;
+
+revoke all on function public.join_club(text, text), public.choose_book(uuid), public.book_scores(), public.member_scores() from public, anon;
+grant execute on function public.join_club(text, text), public.choose_book(uuid), public.book_scores(), public.member_scores() to authenticated;
+
+-- Who can touch which columns ----------------------------------------------
+
+revoke all on public.members, public.books, public.reviews, public.progress, public.meetups, public.rsvps, public.invites, public.photos from anon, authenticated;
+grant select, delete on public.members, public.books, public.reviews, public.progress, public.meetups, public.rsvps, public.invites, public.photos to authenticated;
+grant insert (meetup_id, path) on public.photos to authenticated;
+grant update (name, colour) on public.members to authenticated;
+grant insert (title, author, status, cover_url, hardback_pages, paperback_pages, first_published, genre, about, why, finished_on),
+      update (title, author, status, cover_url, hardback_pages, paperback_pages, first_published, genre, about, why, finished_on) on public.books to authenticated;
+grant insert (book_id, member_id, score, body), update (book_id, member_id, score, body) on public.reviews to authenticated;
+grant insert (book_id, member_id, format, page, carried, updated_at), update (book_id, member_id, format, page, carried, updated_at) on public.progress to authenticated;
+grant insert (starts_at, place, note, book_id), update (starts_at, place, note, book_id) on public.meetups to authenticated;
+grant insert (meetup_id, member_id, reply), update (meetup_id, member_id, reply) on public.rsvps to authenticated;
+grant insert (label) on public.invites to authenticated;
+
+-- Who can see and change which rows ----------------------------------------
+
+alter table public.members  enable row level security;
+alter table public.books    enable row level security;
+alter table public.reviews  enable row level security;
+alter table public.progress enable row level security;
+alter table public.meetups  enable row level security;
+alter table public.rsvps    enable row level security;
+alter table public.invites  enable row level security;
+alter table public.photos   enable row level security;
+
+create policy "members see members" on public.members for select to authenticated using ((select private.is_member()));
+create policy "edit own profile" on public.members for update to authenticated using (id = (select auth.uid())) with check (id = (select auth.uid()));
+create policy "admin removes others" on public.members for delete to authenticated using ((select private.is_admin()) and id <> (select auth.uid()));
+
+create policy "members see books" on public.books for select to authenticated using ((select private.is_member()));
+create policy "members add books" on public.books for insert to authenticated with check ((select private.is_member()));
+create policy "members edit books" on public.books for update to authenticated using ((select private.is_member())) with check ((select private.is_member()));
+create policy "adder or admin removes books" on public.books for delete to authenticated using ((select private.is_member()) and (added_by = (select auth.uid()) or (select private.is_admin())));
+
+create policy "see own reviews, and all from the meet-up date" on public.reviews for select to authenticated
+  using ((select private.is_member()) and (member_id = (select auth.uid()) or private.revealed(book_id)));
+create policy "post own review" on public.reviews for insert to authenticated with check ((select private.is_member()) and member_id = (select auth.uid()));
+create policy "edit own review" on public.reviews for update to authenticated using (member_id = (select auth.uid())) with check ((select private.is_member()) and member_id = (select auth.uid()));
+create policy "delete own review" on public.reviews for delete to authenticated using (member_id = (select auth.uid()));
+
+create policy "members see progress" on public.progress for select to authenticated using ((select private.is_member()));
+create policy "add own progress" on public.progress for insert to authenticated with check ((select private.is_member()) and member_id = (select auth.uid()));
+create policy "edit own progress" on public.progress for update to authenticated using (member_id = (select auth.uid())) with check ((select private.is_member()) and member_id = (select auth.uid()));
+
+create policy "members see meetups" on public.meetups for select to authenticated using ((select private.is_member()));
+create policy "members plan meetups" on public.meetups for insert to authenticated with check ((select private.is_member()));
+create policy "members change meetups" on public.meetups for update to authenticated using ((select private.is_member())) with check ((select private.is_member()));
+create policy "planner or admin cancels meetups" on public.meetups for delete to authenticated using ((select private.is_member()) and (created_by = (select auth.uid()) or (select private.is_admin())));
+
+create policy "members see replies" on public.rsvps for select to authenticated using ((select private.is_member()));
+create policy "add own reply" on public.rsvps for insert to authenticated with check ((select private.is_member()) and member_id = (select auth.uid()));
+create policy "edit own reply" on public.rsvps for update to authenticated using (member_id = (select auth.uid())) with check ((select private.is_member()) and member_id = (select auth.uid()));
+
+create policy "admin sees invites" on public.invites for select to authenticated using ((select private.is_admin()));
+create policy "admin creates invites" on public.invites for insert to authenticated with check ((select private.is_admin()));
+create policy "admin cancels invites" on public.invites for delete to authenticated using ((select private.is_admin()));
+
+create policy "members see photos" on public.photos for select to authenticated using ((select private.is_member()));
+create policy "members add photos" on public.photos for insert to authenticated with check ((select private.is_member()) and split_part(path, '/', 1) = (select auth.uid())::text);
+create policy "adder or admin removes photos" on public.photos for delete to authenticated using ((select private.is_member()) and (member_id = (select auth.uid()) or (select private.is_admin())));
+
+-- Cover photos -------------------------------------------------------------
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('covers', 'covers', true, 2097152, array['image/jpeg'])
+on conflict (id) do nothing;
+
+create policy "members upload covers" on storage.objects for insert to authenticated
+  with check (bucket_id = 'covers' and (select private.is_member()) and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- Meet-up photos: private, so a file only opens for signed-in members, through links that expire.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('photos', 'photos', false, 5242880, array['image/jpeg'])
+on conflict (id) do nothing;
+
+create policy "members open photos" on storage.objects for select to authenticated
+  using (bucket_id = 'photos' and (select private.is_member()));
+create policy "members upload photos" on storage.objects for insert to authenticated
+  with check (bucket_id = 'photos' and (select private.is_member()) and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "adder or admin deletes photo files" on storage.objects for delete to authenticated
+  using (bucket_id = 'photos' and (select private.is_member()) and ((storage.foldername(name))[1] = (select auth.uid())::text or (select private.is_admin())));
+
+commit;
