@@ -121,3 +121,5 @@ option::checkmark{order:1;content:"";width:17px;height:17px;background:currentCo
 }}
 :root{--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
 #gear.on{background:var(--fill)}@media(max-width:400px){header.wrap{gap:6px}#gear,#mode{width:40px}}
+/* On phones: search on its own line, then the two dropdowns side by side */
+@media(max-width:640px){.tools input{flex-basis:100%}.tools select{flex:1 1 0;min-width:0}}

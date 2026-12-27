@@ -181,6 +181,7 @@ function draw() {
   $('recs').innerHTML = O.map(({ b, p }) => `<div>${cover(b, b.id)}<span><b>${esc(b.title)}</b><br><span class="pale">${[pickedBy(b), esc(b.why)].filter(Boolean).join(': ')}${readBy(b).length ? `<br>Already read by ${readBy(b).map(i => i === me.id ? 'you' : esc(who(i))).join(', ')}` : ''}</span></span><b>${p ? Math.round(p * 100) + '%' : 'Skipped'}</b></div>`).join('') + (O.length ? '<p class="pale" style="padding-top:12px"><small>The percentage is each book’s chance of being picked.</small></p>' : '');
 
   drawMeet(m, c); if (extras) drawPlans(m); drawPeople(); drawStats(); fillPhotos(document, '.av img');
+  if (back) { scrollTo(0, back.y); back = null }
 }
 function drawMeet(m, c) {
   const b = m && book(m.book_id), f = $('mform');
@@ -595,7 +596,17 @@ const enter = () => entering ||= (async () => {
 
 /* ---------- light and dark ---------- */
 const root = document.documentElement, darkMq = matchMedia('(prefers-color-scheme:dark)'), isDark = () => root.dataset.theme ? root.dataset.theme === 'dark' : darkMq.matches;
-const paintMode = () => { const d = isDark(); $('mode').innerHTML = d ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.500"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.400 1.400M17.600 17.600 19 19M19 5l-1.400 1.400M6.400 17.600 5 19"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg>'; $('mode').setAttribute('aria-label', d ? 'Switch to light mode' : 'Switch to dark mode'); document.querySelector('meta[name=theme-color]').content = d ? '#13242e' : '#d3e6f0' };
+const paintMode = () => { const d = isDark(); $('mode').innerHTML = d ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.500"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.400 1.400M17.600 17.600 19 19M19 5l-1.400 1.400M6.400 17.600 5 19"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z"/></svg>'; $('mode').setAttribute('aria-label', d ? 'Switch to light mode' : 'Switch to dark mode'); // A fresh tag, as some browsers miss a change to the old one.
+  const old = document.querySelector('meta[name=theme-color]'), tag = old.cloneNode(); tag.content = d ? '#13242e' : '#d3e6f0'; old.replaceWith(tag) };
+// Safari only colours the bars around the page as it loads, so there the page reloads and comes back to the same spot.
+const safari = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Safari/.test(navigator.userAgent) && !/Chrom|Android|Edg/.test(navigator.userAgent));
+let typed = false, back = null;
+try { back = JSON.parse(sessionStorage.getItem('rsr-back')); sessionStorage.removeItem('rsr-back'); if (back) tab = back.tab } catch {}
+document.addEventListener('input', e => { if (e.target.closest('form')) typed = true }); document.addEventListener('submit', () => typed = false);
+function switchMode() {
+  const m = isDark() ? 'light' : 'dark'; root.dataset.theme = m; store.set('rsr-theme', m); paintMode();
+  if (safari && !typed && store.get('rsr-theme') === m) try { sessionStorage.setItem('rsr-back', JSON.stringify({ tab, y: scrollY })); location.reload() } catch {}
+}
 { const t = store.get('rsr-theme'); if (t === 'dark' || t === 'light') root.dataset.theme = t } paintMode(); darkMq.addEventListener('change', paintMode);
 
 /* ---------- clicks ---------- */
@@ -605,7 +616,7 @@ document.addEventListener('click', e => {
   if (e.target === D) return D.close();
   const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
   if (t.id === 'gear') { tab = 'settings'; draw(); scrollTo(0, 0) }
-  else if (t.id === 'mode') { const m = isDark() ? 'light' : 'dark'; root.dataset.theme = m; store.set('rsr-theme', m); paintMode() }
+  else if (t.id === 'mode') switchMode();
   else if (d.gate === 'out' || t.id === 'out') run(t, async () => { ok(await db.auth.signOut({ scope: 'local' })); user = me = null; tab = 'shelf'; gate('signin') })
   else if (d.gate) gate(d.gate);
   else if (d.tab) { tab = d.tab; draw(); scrollTo(0, 0) }
