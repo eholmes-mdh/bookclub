@@ -24,6 +24,9 @@ const ERR = {
   INVITE_INVALID: 'That invite link has been used or has expired. Ask your club admin for a new one.',
   'Invalid login credentials': 'That email and password don’t match. Try again or reset your password.',
   'Email not confirmed': 'Open the confirmation email we sent you first, then sign in.',
+  'has already been registered': 'Another account already uses that email address.',
+  'email rate limit': 'Too many emails have been sent just now. Try again in an hour.',
+  'For security purposes': 'Please wait a minute before trying again.',
   'User already registered': 'There’s already an account for that email. Sign in instead.',
   'Signups not allowed for otp': 'There’s no account for that email. Use your invite link to join.',
   one_copy_of_each_book: 'That book is already in the club.',
@@ -519,9 +522,14 @@ function manage(id) {
 /* ---------- account ---------- */
 const COLOURS = ['#8a1f3c', '#7a4b8c', '#2d6a9f', '#a35a1c', '#3e7354', '#b0455f', '#4a5a9c', '#7d6a1f'];
 function account() {
-  show(`${CLOSE}<h2>Your account</h2><p class="soft">${esc(user.email)}</p>${picEdit(me)}<form class="form" id="nf">${field('nn', 'Your name', me.name, 'required maxlength="40"')}<div><b>Your colour</b><div class="sw" style="margin-top:8px">${COLOURS.map(c => `<button type="button" data-colour="${c}" aria-label="Colour ${c}" aria-pressed="${c === me.colour}" style="background:${c}"></button>`).join('')}</div></div><button class="btn">Save changes</button></form>${extras && me.takes_part ? `<div class="det"><label class="tick flat"><input type="checkbox" id="mails" ${me.email_reminders ? 'checked' : ''}>Email me about meet-ups</label><p class="soft"><small>When a date is set, changed or cancelled, a week before, and the day before.</small></p></div>` : ''}${me.is_admin ? `<div class="det"><label class="tick" style="box-shadow:none;background:var(--tint)"><input type="checkbox" id="part" ${me.takes_part ? 'checked' : ''}>I’m taking part in the club</label><p class="soft"><small>When this is off you still manage everything, but you don’t appear in the members list, scores or stats.</small></p></div>` : ''}
+  show(`${CLOSE}<h2>Your account</h2>${picEdit(me)}<form class="form" id="nf">${field('nn', 'Your name', me.name, 'required maxlength="40"')}<div><b>Your colour</b><div class="sw" style="margin-top:8px">${COLOURS.map(c => `<button type="button" data-colour="${c}" aria-label="Colour ${c}" aria-pressed="${c === me.colour}" style="background:${c}"></button>`).join('')}</div></div><button class="btn">Save changes</button></form>${extras && me.takes_part ? `<div class="det"><label class="tick flat"><input type="checkbox" id="mails" ${me.email_reminders ? 'checked' : ''}>Email me about meet-ups</label><p class="soft"><small>When a date is set, changed or cancelled, a week before, and the day before.</small></p></div>` : ''}${me.is_admin ? `<div class="det"><label class="tick" style="box-shadow:none;background:var(--tint)"><input type="checkbox" id="part" ${me.takes_part ? 'checked' : ''}>I’m taking part in the club</label><p class="soft"><small>When this is off you still manage everything, but you don’t appear in the members list, scores or stats.</small></p></div>` : ''}
+  <form class="form det" id="ce"><h3>Your email</h3><div id="myemail"></div><label>New email address<input type="email" id="newmail" required autocomplete="email"></label><button class="btn alt">Change email</button></form>
   <form class="form det" id="cp"><h3>Change your password</h3><label>New password<input type="password" id="np" required minlength="10" autocomplete="new-password"></label><button class="btn alt">Change password</button></form><button class="btn alt" id="out">Sign out</button>`);
+  showEmail();
+  // Another device may have confirmed a change since, so check for the latest.
+  db.auth.getUser().then(r => { if (r.data?.user) { user = r.data.user; showEmail() } }).catch(() => {});
 }
+const showEmail = () => { if ($('myemail')) $('myemail').innerHTML = `<p style="overflow-wrap:anywhere"><b>${esc(user.email)}</b></p><p class="soft"><small>You sign in with this, and club emails go here. Other members can’t see it.</small></p>${user.new_email ? `<p class="hide" style="margin-top:10px;overflow-wrap:anywhere">Waiting for you to confirm <b>${esc(user.new_email)}</b>. Open the link we emailed you. If you get one at your old address too, open both.</p>` : ''}` };
 
 /* ---------- signing in ---------- */
 const token = () => store.get('rsr-invite');
@@ -641,6 +649,11 @@ document.addEventListener('submit', e => {
     if (f === 'wform') { ok(await db.from('wines').insert({ meetup_id: album, name: $('wname').value.trim(), kind: $('wkind').value })); await refresh(); showAlbum(album); toast('Added. Now score it.') }
     if (f === 'iform') { const i = ok(await db.from('invites').insert({ label: $('ilabel').value.trim(), as_admin: $('iadmin').checked }).select().single()); clear('ilabel'); $('iadmin').checked = false; await refresh(); try { await navigator.clipboard.writeText(inviteUrl(i)); toast(`Invite created and link copied for ${i.label}`) } catch { toast(`Invite created. Press Copy link next to ${i.label}.`) } }
     if (f === 'nf') { const c = D.querySelector('[data-colour][aria-pressed=true]')?.dataset.colour || me.colour; ok(await db.from('members').update({ name: $('nn').value.trim(), colour: c }).eq('id', me.id)); await refresh(); D.close(); toast('Changes saved') }
+    if (f === 'ce') {
+      const to = $('newmail').value.trim(); if (to.toLowerCase() === user.email.toLowerCase()) return toast('That’s already your email address');
+      user = ok(await db.auth.updateUser({ email: to }, { emailRedirectTo: HOME })).user || user; $('newmail').value = ''; showEmail();
+      toast(user.new_email ? 'Check your email to confirm the change' : 'Email address changed');
+    }
     if (f === 'cp') { ok(await db.auth.updateUser({ password: $('np').value })); $('np').value = ''; toast('Password changed') }
   });
 });
@@ -665,7 +678,10 @@ else {
   let recovering = false;
   db.auth.onAuthStateChange((ev, s) => setTimeout(() => {
     if (ev === 'PASSWORD_RECOVERY') { recovering = true; user = s.user; gate('newpass') }
-    else if (ev === 'INITIAL_SESSION') { if (!recovering) { const er = new URLSearchParams(location.hash.slice(1)).get('error_description'); er ? (history.replaceState(null, '', location.pathname), gate('signin', er)) : enter() } }
+    else if (ev === 'INITIAL_SESSION') { if (!recovering) { const q = new URLSearchParams(location.hash.slice(1)), er = q.get('error_description'), note = q.get('message');
+      if (er || note) history.replaceState(null, '', location.pathname);
+      const say = er ? 'That link has expired or was already used. Ask for a new one.' : note ? 'Thanks, that’s one confirmed. Now open the link sent to your other email address.' : '';
+      say && !s ? gate('signin', say) : enter().then(() => say && toast(say)) } }
     else if (ev === 'SIGNED_IN') { if (!me && !recovering) enter() }
     else if (ev === 'SIGNED_OUT' && me) { user = me = null; gate('signin') }
     else if (ev === 'USER_UPDATED') recovering = false;
