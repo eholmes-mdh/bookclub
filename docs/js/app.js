@@ -107,7 +107,7 @@ const revealed = b => { const m = meetFor(b); return m ? londonDate(m.starts_at)
 /* ---------- loading ---------- */
 async function load() {
   const all = t => db.from(t).select('*');
-  const [m, b, r, p, mt, rs, iv, ph, bs, ms] = (await Promise.all([all('members').order('created_at'), all('books').order('created_at', { ascending: false }), all('reviews').order('created_at'), all('progress'), all('meetups'), all('rsvps'), all('invites').is('used_at', null).order('expires_at'), all('photos').order('created_at'), db.rpc('book_scores'), db.rpc('member_scores')])).map(ok);
+  const [m, b, r, p, mt, rs, iv, ph, bs, ms] = (await Promise.all([all('members').order('created_at'), all('books').order('created_at', { ascending: false }), all('reviews').order('created_at'), all('progress'), all('meetups'), all('rsvps'), all('invites').order('expires_at', { ascending: false }), all('photos').order('created_at'), db.rpc('book_scores'), db.rpc('member_scores')])).map(ok);
   members = m; books = b; reviews = r; progress = p; meetups = mt; rsvps = rs; invites = iv; photos = ph;
   [...books].reverse().forEach((x, i) => x.tone = i);
   bookScores = Object.fromEntries(bs.map(x => [x.book_id, x])); memberScores = Object.fromEntries(ms.map(x => [x.member_id, x]));
@@ -209,7 +209,14 @@ function drawPeople() {
   const line = m => { const s = memberScores[m.id]; return `<div class="who">${av(m)}<div><b>${esc(m.name)}</b>${m.id === me.id ? ' (you)' : ''}${m.is_admin ? ' <small class="soft">admin</small>' : ''}<br><small class="soft">${m.takes_part ? `${count(+(s?.reviews || 0), 'review')}, ${count(by('rec').filter(b => b.added_by === m.id).length, 'recommendation')}` : 'Runs the club'}</small></div><span>${s?.average != null ? `<b>${f1(s.average)}</b> <small class="soft">avg score</small>` : ''}${me.is_admin && m.id !== me.id ? ` <button class="link" data-manage="${m.id}">Manage</button>` : ''}</span></div>` };
   const off = members.filter(m => !m.takes_part);
   $('mem').innerHTML = (crew().map(line).join('') || '<p class="soft">No one’s here yet. Create an invite link for your first member.</p>') + (me.is_admin && off.length ? `<div class="det" style="margin-top:14px;gap:0"><p class="soft"><small>Not taking part. Only admins see this.</small></p>${off.map(line).join('')}</div>` : '');
-  $('inv').innerHTML = me.is_admin ? `<h2>Invite someone</h2><p class="soft">Each link works once, for one person, and lasts 14 days.</p><form class="form" id="iform"><label>Who’s it for?<input id="ilabel" required maxlength="80" placeholder="Their name" autocomplete="off"></label><label class="tick"><input type="checkbox" id="iadmin">Make them an admin</label><button class="btn">Create invite link</button></form>${invites.map(i => { const old = new Date(i.expires_at) < Date.now(); return `<div class="who"><div><b>${esc(i.label)}</b>${i.as_admin ? ' <small class="soft">admin</small>' : ''}<br><small class="soft">${old ? 'Expired' : 'Works until ' + fmtDay(i.expires_at, { day: 'numeric', month: 'long' })}</small></div><span>${old ? '' : `<button class="link" data-share="${esc(i.token)}">Share</button>&ensp;`}<button class="link" data-uninvite="${esc(i.token)}">Delete</button></span></div>` }).join('')}`
+  const state = i => i.used_at ? 2 : new Date(i.expires_at) < Date.now() ? 1 : 0, sent = [...invites].sort((a, b) => state(a) - state(b)), waiting = sent.filter(i => state(i) === 0).length;
+  if (!$('invd')) $('inv').insertAdjacentHTML('beforebegin', '<div class="sheet" id="invd"></div>');
+  $('invd').hidden = !me.is_admin || !sent.length;
+  $('invd').innerHTML = `<h2>Invited</h2><p class="soft" style="margin:4px 0 6px">${waiting ? `${count(waiting, 'person hasn’t', 'people haven’t')} joined yet.` : 'Everyone you’ve invited has joined, or their link has expired.'}</p>` + sent.map(i => {
+    const st = state(i), day = d => fmtDay(d, { day: 'numeric', month: 'long' });
+    return `<div class="invite"><div><b>${esc(i.label)}</b>${i.as_admin ? ' <small class="soft">admin</small>' : ''}<br><small class="soft">${st === 2 ? 'Joined ' + day(i.used_at) : st === 1 ? 'Link expired ' + day(i.expires_at) : 'Waiting. Link works until ' + day(i.expires_at)}</small></div>${st === 2 ? '' : `<div class="row">${st ? '' : `<button class="btn alt" data-copy="${esc(i.token)}">Copy link</button>`}<button class="btn alt stop" data-uninvite="${esc(i.token)}">${st ? 'Remove' : 'Cancel'}</button></div>`}</div>`;
+  }).join('');
+  $('inv').innerHTML = me.is_admin ? `<h2>Invite someone</h2><p class="soft">Each link works once, for one person, and lasts 14 days.</p><form class="form" id="iform"><label>Who’s it for?<input id="ilabel" required maxlength="80" placeholder="Their name" autocomplete="off"></label><label class="tick"><input type="checkbox" id="iadmin">Make them an admin</label><button class="btn">Create invite link</button></form>`
     : `<h2>Inviting people</h2><p class="soft">${esc(crew().find(m => m.is_admin)?.name || 'The club admin')} can send invite links.</p>`;
 }
 
@@ -367,6 +374,10 @@ function ics(m) {
   if (window.saveFile) return window.saveFile('read-sip-repeat.ics', data);
   const a = document.createElement('a'), u = URL.createObjectURL(new Blob([data], { type: 'text/calendar' })); a.href = u; a.download = 'read-sip-repeat.ics'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 6e4);
 }
+async function copyInvite(i) {
+  try { await navigator.clipboard.writeText(inviteUrl(i)); toast(`Link copied for ${i.label}`) }
+  catch { show(`${CLOSE}<h2>Copy this link</h2><label>Invite link for ${esc(i.label)}<input readonly value="${esc(inviteUrl(i))}"></label>`); D.querySelector('input').select() }
+}
 async function share(i) {
   const text = `Join our book club, Read Sip Repeat. This link is just for you: ${inviteUrl(i)}`;
   if (navigator.share) { try { return await navigator.share({ text }) } catch (e) { if (e.name === 'AbortError') return } }
@@ -471,8 +482,8 @@ document.addEventListener('click', e => {
   else if (d.rsvp) run(t, async () => { const row = { meetup_id: d.meet, member_id: me.id, reply: d.rsvp }; ok(await db.from('rsvps').upsert(row)); rsvps = rsvps.filter(r => !(r.meetup_id === d.meet && r.member_id === me.id)).concat(row); draw() });
   else if (d.ics) ics(meetups.find(m => m.id === d.ics));
   else if (t.id === 'mcancel') { if (sure(t, 'Really cancel it?')) run(t, async () => { ok(await db.from('meetups').delete().eq('id', $('mform').dataset.id)); t.blur(); await refresh(); toast('Meet-up cancelled') }) }
-  else if (d.share) share(invites.find(i => i.token === d.share));
-  else if (d.uninvite) run(t, async () => { ok(await db.from('invites').delete().eq('token', d.uninvite)); await refresh(); toast('Invite deleted') });
+  else if (d.copy) copyInvite(invites.find(i => i.token === d.copy));
+  else if (d.uninvite) { if (t.textContent === 'Remove' || sure(t, 'Cancel this invite?')) run(t, async () => { ok(await db.from('invites').delete().eq('token', d.uninvite)); await refresh(); toast('Invite cancelled. That link no longer works.') }) }
   else if (d.nopic) run(t, () => setPicture(d.nopic, null));
   else if (d.part) run(t, async () => { await takePart(d.part === '1'); D.close() });
   else if (d.manage) manage(d.manage);
